@@ -1,0 +1,53 @@
+# RPG Maker XP → Xbox Series X|S
+
+Play RPG Maker XP games (first target: **Pokémon Reborn**) natively on Xbox Series X|S in **Dev Mode**.
+
+## Approach
+
+We don't emulate Windows. We use **mkxp-z**, the open-source RGSS runtime that Pokémon Essentials
+games (including Reborn's `Game-z.exe`) already ship with, built as a **libretro core** and run
+inside **RetroArch's UWP build** on the Xbox.
+
+- mkxp-z [PR #255](https://github.com/mkxp-z/mkxp-z/pull/255) adds the libretro core. In it,
+  Ruby runs as WebAssembly that wasm2c translates to portable C, so Ruby needs no OS-specific port.
+- RetroArch for UWP already handles the Xbox shell, controller input, audio, and OpenGL ES through
+  ANGLE (Direct3D 11). The core needs OpenGL ES 2.0 or newer.
+
+## Pipeline
+
+| Stage | What | Where |
+|---|---|---|
+| 1. Sandbox | Ruby + bindings → WASM → C (platform-independent) | Linux, `scripts/build-sandbox.sh` (podman) |
+| 2. Core | Build `mkxp-z_libretro.dll` for **UWP x64** | Linux cross-compile (llvm-mingw, UWP mode), to be added |
+| 3. Package | Add the core to RetroArch's UWP package, then sign it | Windows 11 VM (Windows SDK) |
+| 4. Deploy | Install the package on the Xbox through Dev Mode's Device Portal | Any browser on the LAN |
+
+## Milestones
+
+- [ ] M1: Stage 1 sandbox builds locally
+- [ ] M2: Desktop win64 core (upstream target) runs Reborn in desktop RetroArch on the VM (baseline)
+- [ ] M3: UWP x64 core builds and loads in RetroArch UWP (ANGLE) on the VM
+- [ ] M4: Same package runs on the Xbox in Dev Mode and boots Reborn to its title screen
+- [ ] M5: Playable: saves persist, controller mapping right, performance acceptable
+- [ ] M6: Community release: an installable package plus docs (users supply their own game files)
+
+## Known risks
+
+- UWP apps can only load DLLs that ship inside their package, so the core must be bundled into RetroArch's package.
+- On Xbox, a DLL built with mingw must import only APIs that UWP allows, or it won't load.
+- Dev Mode apps need "Game" mode set in Dev Home, otherwise memory is capped low.
+- Reborn depends on some Windows APIs (Win32API calls). mkxp-z stubs most of them, but each gap needs checking.
+
+## Distribution
+
+We ship the player only. Users copy their own legally obtained game files to the console.
+Contact the Reborn team before any public release.
+
+## Usage
+
+```bash
+./scripts/fetch-upstream.sh   # pin mkxp-z (PR #255) into upstream/
+./scripts/build-sandbox.sh    # stage 1
+```
+
+Licensing: mkxp-z is GPLv2+, so anything we distribute that includes it is GPL too.
