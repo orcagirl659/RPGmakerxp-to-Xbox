@@ -1,0 +1,14 @@
+--- a/Scripts/System.rb
++++ b/Scripts/System.rb
+@@ -99,6 +99,11 @@
+       # Use turbo while Gamepad L2 button is pressed.
+       if Input::Controller.axes_trigger[0] > 0.0
+         pbDynamicTurbo(Input::Controller.axes_trigger[0])
++        $l2_turbo_held = true
++      elsif $l2_turbo_held
++        # Xbox port: restore the normal (or toggled turbo) speed once L2 is let go.
++        $l2_turbo_held = false
++        Graphics.frame_rate = $speed_up ? 40 * $Settings.turboSpeedMultiplier : 40
+       end
+     end
+ 

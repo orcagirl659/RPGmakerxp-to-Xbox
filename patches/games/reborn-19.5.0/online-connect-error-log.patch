@@ -1,0 +1,11 @@
+--- a/Scripts/Online/Connect&Register&Login&New.rb
++++ b/Scripts/Online/Connect&Register&Login&New.rb
+@@ -98,6 +98,8 @@
+       $network.send("<CON version=#{version}>")
+       Kernel.pbMessage("Connecting to server...\n(Press C / Enter / Space)")
+     rescue
++      # Xbox port: show the real cause in the RetroArch log.
++      puts "Online connect failed: #{$!.class}: #{$!.message}"
+       if localServer?
+         Kernel.pbMessage("Your local testing server #{NETWORK_HOST}:#{NETWORK_PORT} is offline.")
+       else

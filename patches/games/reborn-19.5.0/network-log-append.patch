@@ -1,0 +1,22 @@
+--- a/Scripts/Online/Network.rb
++++ b/Scripts/Online/Network.rb
+@@ -108,7 +108,8 @@
+           btrace = btrace + "#{i}\n"
+         end
+       end
+-      File.write(RTP.getSaveFolder + '/network.log', "#{e.class}\n#{e.message}\n#{btrace}", mode: 'a+')
++      # Xbox port: append like updater.log does; a failed log write must not break the connection.
++      File.open(RTP.getSaveFolder + '/network.log', 'ab') { |f| f.write("#{e.class}\n#{e.message}\n#{btrace}") } rescue nil
+ 
+       return "<DSC reason=#{e.class} #{e}>"
+     end
+@@ -132,7 +133,8 @@
+ 
+   def log(message)
+     puts message
+-    File.write(RTP.getSaveFolder + '/network.log', Time.now.to_s + " " + message + "\n", mode: 'a+')
++    # Xbox port: append like updater.log does; a failed log write must not break the connection.
++    File.open(RTP.getSaveFolder + '/network.log', 'ab') { |f| f.write(Time.now.to_s + " " + message + "\n") } rescue nil
+   end
+ end
+ 

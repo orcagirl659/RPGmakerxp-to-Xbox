@@ -1,0 +1,110 @@
+TilemapUtils.updateAutoTiles (from Reborn's mkxp-z fork, which Scene_Map calls every frame):
+drives one autotile animation clock shared by all tilemaps so connected maps animate in step.
+Reborn's implementation is unpublished; this is the most plausible reading of how it is called.
+Games that never call it keep per-tilemap animation. Replaces the no-op stub in sandbox-ruby-startup.patch.
+
+diff --git a/binding-sandbox/tilemap-binding.cpp b/binding-sandbox/tilemap-binding.cpp
+index a04cc40..314867c 100644
+--- a/binding-sandbox/tilemap-binding.cpp
++++ b/binding-sandbox/tilemap-binding.cpp
+@@ -30,6 +30,7 @@
+ using namespace mkxp_sandbox;
+ 
+ VALUE mkxp_sandbox::tilemap_class;
++static VALUE tilemap_utils_module;
+ VALUE mkxp_sandbox::tilemap_autotiles_class;
+ static struct bindings::rb_data_type tilemap_type;
+ static struct bindings::rb_data_type tilemap_autotiles_type;
+@@ -164,6 +165,13 @@ static VALUE autotiles(VALUE self) {
+     return sb()->bind<struct rb_iv_get>()()(self, "autotiles");
+ }
+ 
++// TilemapUtils.updateAutoTiles, from Reborn's mkxp-z fork: called once per frame, it drives one
++// autotile animation clock shared by every Tilemap so neighbouring maps animate in step.
++static VALUE tilemap_utils_update_autotiles(VALUE self) {
++    Tilemap::advanceSharedAnimation();
++    return SANDBOX_NIL;
++}
++
+ static VALUE update(VALUE self) {
+     struct coro : boost::asio::coroutine {
+         VALUE operator()(VALUE self) {
+@@ -215,6 +223,8 @@ void tilemap_binding_init::operator()() {
+     BOOST_ASIO_CORO_REENTER (this) {
+         SANDBOX_AWAIT(tilemap_autotiles_binding_init);
+ 
++        Tilemap::resetSharedAnimation();
++
+         tilemap_type = sb()->rb_data_type("Tilemap", nullptr, dfree, nullptr, nullptr, 0, 0, 0);
+         SANDBOX_AWAIT_R(tilemap_class, rb_define_class, "Tilemap", sb()->rb_cObject());
+         SANDBOX_AWAIT(rb_define_alloc_func, tilemap_class, alloc);
+@@ -238,5 +248,8 @@ void tilemap_binding_init::operator()() {
+         SANDBOX_INIT_PROP_BIND(tilemap_class, blend_type);
+         SANDBOX_INIT_PROP_BIND(tilemap_class, color);
+         SANDBOX_INIT_PROP_BIND(tilemap_class, tone);
++
++        SANDBOX_AWAIT_R(tilemap_utils_module, rb_define_module, "TilemapUtils");
++        SANDBOX_AWAIT(rb_define_module_function, tilemap_utils_module, "updateAutoTiles", (VALUE (*)(ANYARGS))tilemap_utils_update_autotiles, 0);
+     }
+ }
+diff --git a/src/display/tilemap.cpp b/src/display/tilemap.cpp
+index ff6c0f1..d664bf7 100644
+--- a/src/display/tilemap.cpp
++++ b/src/display/tilemap.cpp
+@@ -66,6 +66,10 @@ static const int autotileCount = 7;
+ 
+ static const int atFrames = 8;
+ static const int atFrameDur = 15;
++
++/* Shared autotile animation clock, see Tilemap::advanceSharedAnimation() */
++static uint32_t sharedAniIdx = 0;
++static bool sharedAniActive = false;
+ static const int atAreaW = autotileW * atFrames;
+ //static const int atAreaH = autotileH * autotileCount;
+ 
+@@ -913,7 +917,7 @@ struct TilemapPrivate
+ 			tilemapShader.setTone(tone->norm);
+ 			tilemapShader.setColor(color->norm);
+ 			tilemapShader.setOpacity(opacity.norm);
+-			tilemapShader.setAniIndex(tiles.aniIdx / atFrameDur);
++			tilemapShader.setAniIndex((sharedAniActive ? sharedAniIdx : tiles.aniIdx) / atFrameDur);
+ 			tilemapShader.setATFrames(atlas.nATFrames);
+ 			shaderVar = &tilemapShader;
+ 		}
+@@ -1290,6 +1294,18 @@ Tilemap::~Tilemap()
+ 	dispose();
+ }
+ 
++void Tilemap::advanceSharedAnimation()
++{
++	sharedAniActive = true;
++	++sharedAniIdx;
++}
++
++void Tilemap::resetSharedAnimation()
++{
++	sharedAniActive = false;
++	sharedAniIdx = 0;
++}
++
+ void Tilemap::update(Exception &exception)
+ {
+ 	GUARD(guardDisposed(exception));
+diff --git a/src/display/tilemap.h b/src/display/tilemap.h
+index 204b66a..c2e35d8 100644
+--- a/src/display/tilemap.h
++++ b/src/display/tilemap.h
+@@ -42,6 +42,13 @@ struct TilemapPrivate;
+ class Tilemap : public Disposable
+ {
+ public:
++	/* Advances the autotile animation clock shared by all tilemaps (Reborn's
++	 * TilemapUtils.updateAutoTiles). Once called, every tilemap animates from it
++	 * instead of from its own update count, so they stay in step. */
++	static void advanceSharedAnimation();
++	/* Back to per-tilemap animation (called when a game's bindings are set up). */
++	static void resetSharedAnimation();
++
+ 	class Autotiles
+ 	{
+ 	public:

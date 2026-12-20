@@ -1,8 +1,10 @@
 Sandbox Ruby startup fixes:
 - Put the /Dist arch dir on $LOAD_PATH and preload rbconfig: RubyGems is disabled in the
   sandbox, so RbConfig (which desktop mkxp-z gets via gem_prelude) was missing.
-- Stub out the socket extension: the WASI Ruby has none, so require 'socket'
-  (Reborn's Online/Network script) raised LoadError at boot.
+- Replace the socket extension (the WASI Ruby has none, so require 'socket' in Reborn's
+  Online/Network script raised LoadError at boot): TCPSocket is a client on the host's
+  sockets through MKXPZNet (sandbox-net-sockets.patch), IO.select understands it, and the
+  other socket classes raise SocketError.
 - Mark io/wait loaded when its extension is missing: net/protocol requires it, and
   Reborn's Updater loads net/http with a rescue that cannot catch LoadError.
 - Stub OpenSSL (no extension in the sandbox): SSLContext.new raises SSLError, a
@@ -13,10 +15,10 @@ Sandbox Ruby startup fixes:
   that ignores x/y/z.
 
 diff --git a/binding-sandbox/sandbox.cpp b/binding-sandbox/sandbox.cpp
-index d2b9d8f..b4503cb 100644
+index d2b9d8f..c15e9c2 100644
 --- a/binding-sandbox/sandbox.cpp
 +++ b/binding-sandbox/sandbox.cpp
-@@ -69,6 +69,77 @@ sandbox::sandbox(const Config &conf) : sandbox_instance(new struct w2c_mkxp__san
+@@ -69,6 +69,154 @@ sandbox::sandbox(const Config &conf) : sandbox_instance(new struct w2c_mkxp__san
      // Determine Ruby command-line arguments
      std::vector<std::string> args{"mkxp-z"};
      args.push_back("-EUTF-8"); // Sets the default external encoding to UTF-8
@@ -26,8 +28,9 @@ index d2b9d8f..b4503cb 100644
 +    args.push_back("-I/Dist/lib/ruby/3.3.0/wasm32-wasip2");
 +    args.push_back("-rrbconfig");
 +    // The WASI Ruby has no socket extension, so `require 'socket'` (Reborn's online
-+    // features, for example) would abort the game. Mark socket as loaded and define
-+    // socket classes whose constructors raise SocketError, which games can rescue.
++    // features, for example) would abort the game. Mark socket as loaded and define the
++    // socket classes: TCPSocket is a client on the host's sockets through MKXPZNet
++    // (socket-binding.cpp), and IO.select understands it; the others raise SocketError.
 +    // net/protocol also requires io/wait, whose extension is missing too; since
 +    // Ruby 3.2 its wait methods are core IO, so marking it loaded is enough.
 +    // (Do not probe with require+rescue here: a failed require this early traps the sandbox.)
@@ -43,8 +46,84 @@ index d2b9d8f..b4503cb 100644
 +        "  class Socket < BasicSocket; end\n"
 +        "  class IPSocket < BasicSocket; end\n"
 +        "  class TCPSocket < IPSocket; end\n"
-+        "  class TCPServer < TCPSocket; end\n"
++        "  class TCPServer < TCPSocket\n"
++        "    def self.new(*, **) = raise(SocketError, 'servers are not available in the mkxp-z sandbox')\n"
++        "  end\n"
 +        "  class UDPSocket < IPSocket; end\n"
++        "  # MKXPZNet (socket-binding.cpp) is defined after this script runs, so look it up only on use.\n"
++        "  class TCPSocket\n"
++        "    def self.mkxpz_check(r)\n"
++        "      return r unless r.is_a?(Integer) && r < 0\n"
++        "      case r\n"
++        "      when -1 then raise SocketError, 'getaddrinfo: name or service not known'\n"
++        "      when -2 then raise Errno::ECONNREFUSED\n"
++        "      when -3 then raise Errno::ETIMEDOUT\n"
++        "      when -4 then raise Errno::EHOSTUNREACH\n"
++        "      when -10 then raise Errno::ECONNRESET\n"
++        "      when -11 then raise Errno::ECONNABORTED\n"
++        "      when -13 then raise IOError, 'closed stream'\n"
++        "      else raise Errno::EPIPE\n"
++        "      end\n"
++        "    end\n"
++        "    def self.new(host, port, *, **)\n"
++        "      s = allocate\n"
++        "      s.__send__(:mkxpz_open, host, port)\n"
++        "      s\n"
++        "    end\n"
++        "    def self.open(*args, **, &block)\n"
++        "      s = new(*args)\n"
++        "      return s unless block\n"
++        "      begin\n"
++        "        yield s\n"
++        "      ensure\n"
++        "        s.close\n"
++        "      end\n"
++        "    end\n"
++        "    def mkxpz_open(host, port)\n"
++        "      raise SocketError, 'networking is not available in the mkxp-z sandbox' unless defined?(MKXPZNet)\n"
++        "      @mkxpz_handle = TCPSocket.mkxpz_check(MKXPZNet.connect(host.to_s, Integer(port), 10000))\n"
++        "    end\n"
++        "    def mkxpz_handle = @mkxpz_handle || raise(IOError, 'closed stream')\n"
++        "    def mkxpz_ready?(ms) = TCPSocket.mkxpz_check(MKXPZNet.wait_readable(mkxpz_handle, ms)) == 1\n"
++        "    def closed? = @mkxpz_handle.nil?\n"
++        "    def close\n"
++        "      MKXPZNet.close(@mkxpz_handle) if @mkxpz_handle\n"
++        "      @mkxpz_handle = nil\n"
++        "    end\n"
++        "    def send(data, flags = 0, *) = TCPSocket.mkxpz_check(MKXPZNet.send(mkxpz_handle, data.to_s, 30000))\n"
++        "    def write(*data) = data.sum { |d| send(d.to_s) }\n"
++        "    def print(*data) = (write(*data); nil)\n"
++        "    def <<(data) = (write(data); self)\n"
++        "    def puts(*lines)\n"
++        "      lines = [''] if lines.empty?\n"
++        "      lines.flatten.each { |l| l = l.to_s; write(l.end_with?(\"\\n\") ? l : l + \"\\n\") }\n"
++        "      nil\n"
++        "    end\n"
++        "    def recv(maxlen, flags = 0, *)\n"
++        "      loop do\n"
++        "        r = MKXPZNet.recv(mkxpz_handle, maxlen)\n"
++        "        return r if r.is_a?(String)\n"
++        "        TCPSocket.mkxpz_check(r) if r\n"
++        "        mkxpz_ready?(100)\n"
++        "      end\n"
++        "    end\n"
++        "    def setsockopt(*) = 0\n"
++        "    def to_io = self\n"
++        "    def inspect = \"#<TCPSocket:#{closed? ? '(closed)' : \"handle #{@mkxpz_handle}\"}>\"\n"
++        "  end\n"
++        "  class << IO\n"
++        "    alias_method :mkxpz_select, :select\n"
++        "    def select(reads, writes = nil, errors = nil, timeout = nil)\n"
++        "      socks = Array(reads).grep(TCPSocket)\n"
++        "      return mkxpz_select(reads, writes, errors, timeout) if socks.empty?\n"
++        "      ready = socks.select { |s| s.mkxpz_ready?(0) }\n"
++        "      if ready.empty?\n"
++        "        ms = timeout.nil? ? -1 : (timeout * 1000).round\n"
++        "        ready = socks.select { |s| s.mkxpz_ready?(0) } if ms != 0 && socks.first.mkxpz_ready?(ms)\n"
++        "      end\n"
++        "      ready.empty? ? nil : [ready, [], []]\n"
++        "    end\n"
++        "  end\n"
 +        "end\n"
 +        "$LOADED_FEATURES << 'io/wait.rb' << 'io/wait.so' unless IO.method_defined?(:nread)\n"
 +        // No openssl extension either: net/http autoloads OpenSSL for VERIFY_PEER and

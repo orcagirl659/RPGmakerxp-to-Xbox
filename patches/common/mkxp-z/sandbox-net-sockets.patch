@@ -1,0 +1,554 @@
+Network sockets for the sandbox: the WASI Ruby has no socket extension, so add MKXPZNet, a
+native module of plain TCP client sockets on the host (netsocket.cpp: Winsock on Windows and
+Xbox, BSD sockets elsewhere), which the startup script in sandbox-ruby-startup.patch wraps as
+TCPSocket and IO.select. Enough for Reborn's online play (Online/Network.rb). No TLS.
+
+--- a/binding-sandbox/binding-sandbox.cpp
++++ b/binding-sandbox/binding-sandbox.cpp
+@@ -35,6 +35,7 @@
+ #include "graphics-binding.h"
+ #include "input-binding.h"
+ #include "plane-binding.h"
++#include "socket-binding.h"
+ #include "sprite-binding.h"
+ #include "table-binding.h"
+ #include "tilemap-binding.h"
+@@ -780,6 +781,7 @@
+ 
+         SANDBOX_AWAIT(input_binding_init);
+         SANDBOX_AWAIT(audio_binding_init);
++        SANDBOX_AWAIT(socket_binding_init);
+         SANDBOX_AWAIT(graphics_binding_init);
+ 
+         SANDBOX_AWAIT(marshal_binding_init);
+--- a/binding-sandbox/meson.build
++++ b/binding-sandbox/meson.build
+@@ -9,9 +9,11 @@
+     'graphics-binding.cpp',
+     'input-binding.cpp',
+     'module_rpg.cpp',
++    'netsocket.cpp',
+     'plane-binding.cpp',
+     'sandbox.cpp',
+     'sandbox-serial-util.cpp',
++    'socket-binding.cpp',
+     'sprite-binding.cpp',
+     'table-binding.cpp',
+     'tilemap-binding.cpp',
+--- /dev/null
++++ b/binding-sandbox/netsocket.h
+@@ -0,0 +1,58 @@
++/*
++** netsocket.h
++**
++** This file is part of mkxp.
++**
++** mkxp is free software: you can redistribute it and/or modify
++** it under the terms of the GNU General Public License as published by
++** the Free Software Foundation, either version 2 of the License, or
++** (at your option) any later version.
++**
++** mkxp is distributed in the hope that it will be useful,
++** but WITHOUT ANY WARRANTY; without even the implied warranty of
++** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++** GNU General Public License for more details.
++**
++** You should have received a copy of the GNU General Public License
++** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// Plain TCP client sockets on the host, for the sandbox's TCPSocket (see socket-binding.cpp).
++// Kept free of OS headers so the binding code never sees winsock2.h.
++
++#ifndef MKXPZ_SANDBOX_NETSOCKET_H
++#define MKXPZ_SANDBOX_NETSOCKET_H
++
++#include <cstdint>
++
++namespace mkxpz_net {
++    // Negative results. The Ruby side maps them to exceptions (sandbox.cpp startup script).
++    enum : int32_t {
++        ERR_RESOLVE = -1,    // host name lookup failed (SocketError)
++        ERR_REFUSED = -2,    // Errno::ECONNREFUSED
++        ERR_TIMEDOUT = -3,   // Errno::ETIMEDOUT
++        ERR_CONNECT = -4,    // any other connect failure (Errno::EHOSTUNREACH)
++        ERR_RESET = -10,     // Errno::ECONNRESET
++        ERR_ABORTED = -11,   // Errno::ECONNABORTED
++        ERR_PIPE = -12,      // Errno::EPIPE (any other send/recv failure)
++        ERR_BADHANDLE = -13, // IOError (closed stream)
++        WOULD_BLOCK = -100,  // recv: no data yet
++    };
++
++    // Connects to host:port, waiting at most timeout_ms. Returns a handle (>= 0) or an error.
++    int32_t connect(const char *host, int32_t port, int32_t timeout_ms);
++    // Sends all of data, waiting at most timeout_ms whenever the socket is full.
++    // Returns len or an error.
++    int32_t send_all(int32_t handle, const uint8_t *data, int32_t len, int32_t timeout_ms);
++    // Reads up to maxlen bytes without waiting. Returns the count (> 0), 0 when the peer
++    // closed the connection, WOULD_BLOCK or an error.
++    int32_t recv(int32_t handle, uint8_t *buf, int32_t maxlen);
++    // Waits at most timeout_ms (< 0: forever) until the socket is readable (data, end of
++    // stream or an error). Returns 1, 0 on timeout, or an error.
++    int32_t wait_readable(int32_t handle, int32_t timeout_ms);
++    void close(int32_t handle);
++    // Closes every socket (the game is being reset).
++    void close_all();
++}
++
++#endif // MKXPZ_SANDBOX_NETSOCKET_H
+--- /dev/null
++++ b/binding-sandbox/netsocket.cpp
+@@ -0,0 +1,239 @@
++/*
++** netsocket.cpp
++**
++** This file is part of mkxp.
++**
++** mkxp is free software: you can redistribute it and/or modify
++** it under the terms of the GNU General Public License as published by
++** the Free Software Foundation, either version 2 of the License, or
++** (at your option) any later version.
++**
++** mkxp is distributed in the hope that it will be useful,
++** but WITHOUT ANY WARRANTY; without even the implied warranty of
++** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++** GNU General Public License for more details.
++**
++** You should have received a copy of the GNU General Public License
++** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#ifdef _WIN32
++#  ifndef NOMINMAX
++#    define NOMINMAX
++#  endif
++#  ifndef WIN32_LEAN_AND_MEAN
++#    define WIN32_LEAN_AND_MEAN
++#  endif
++#  include <winsock2.h>
++#  include <ws2tcpip.h>
++#  pragma comment(lib, "ws2_32")
++#else
++#  include <cerrno>
++#  include <fcntl.h>
++#  include <netdb.h>
++#  include <netinet/in.h>
++#  include <netinet/tcp.h>
++#  include <sys/select.h>
++#  include <sys/socket.h>
++#  include <unistd.h>
++#endif
++
++#include "netsocket.h"
++
++#include <string>
++#include <unordered_map>
++
++namespace {
++#ifdef _WIN32
++    typedef SOCKET sock_t;
++    const sock_t BAD_SOCKET = INVALID_SOCKET;
++    int last_error() { return WSAGetLastError(); }
++    bool is_would_block(int e) { return e == WSAEWOULDBLOCK; }
++    bool is_in_progress(int e) { return e == WSAEWOULDBLOCK || e == WSAEINPROGRESS; }
++    bool is_refused(int e) { return e == WSAECONNREFUSED; }
++    bool is_timedout(int e) { return e == WSAETIMEDOUT; }
++    bool is_reset(int e) { return e == WSAECONNRESET || e == WSAENETRESET; }
++    bool is_aborted(int e) { return e == WSAECONNABORTED; }
++    void close_socket(sock_t s) { closesocket(s); }
++    bool set_nonblocking(sock_t s) { u_long on = 1; return ioctlsocket(s, FIONBIO, &on) == 0; }
++    const int SEND_FLAGS = 0;
++
++    bool startup() {
++        static bool started = false;
++        if (!started) {
++            WSADATA data;
++            started = WSAStartup(MAKEWORD(2, 2), &data) == 0;
++        }
++        return started;
++    }
++#else
++    typedef int sock_t;
++    const sock_t BAD_SOCKET = -1;
++    int last_error() { return errno; }
++    bool is_would_block(int e) { return e == EWOULDBLOCK || e == EAGAIN; }
++    bool is_in_progress(int e) { return e == EINPROGRESS; }
++    bool is_refused(int e) { return e == ECONNREFUSED; }
++    bool is_timedout(int e) { return e == ETIMEDOUT; }
++    bool is_reset(int e) { return e == ECONNRESET || e == ENETRESET; }
++    bool is_aborted(int e) { return e == ECONNABORTED; }
++    void close_socket(sock_t s) { ::close(s); }
++    bool set_nonblocking(sock_t s) { int flags = fcntl(s, F_GETFL, 0); return flags >= 0 && fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0; }
++#  ifdef MSG_NOSIGNAL
++    const int SEND_FLAGS = MSG_NOSIGNAL;
++#  else
++    const int SEND_FLAGS = 0;
++#  endif
++    bool startup() { return true; }
++#endif
++
++    std::unordered_map<int32_t, sock_t> sockets;
++    int32_t next_handle = 0;
++
++    bool lookup(int32_t handle, sock_t &s) {
++        auto it = sockets.find(handle);
++        if (it == sockets.end())
++            return false;
++        s = it->second;
++        return true;
++    }
++
++    // Waits until s is readable (write == false) or writable. 1 ready, 0 timeout, -1 error.
++    int wait_for(sock_t s, bool write, int32_t timeout_ms) {
++        fd_set set;
++        FD_ZERO(&set);
++        FD_SET(s, &set);
++        struct timeval tv;
++        struct timeval *ptv = nullptr;
++        if (timeout_ms >= 0) {
++            tv.tv_sec = timeout_ms / 1000;
++            tv.tv_usec = (timeout_ms % 1000) * 1000;
++            ptv = &tv;
++        }
++        int r = select((int)s + 1, write ? nullptr : &set, write ? &set : nullptr, nullptr, ptv);
++        return r > 0 ? 1 : (r == 0 ? 0 : -1);
++    }
++
++    int32_t io_error(int e) {
++        if (is_reset(e))
++            return mkxpz_net::ERR_RESET;
++        if (is_aborted(e))
++            return mkxpz_net::ERR_ABORTED;
++        return mkxpz_net::ERR_PIPE;
++    }
++}
++
++int32_t mkxpz_net::connect(const char *host, int32_t port, int32_t timeout_ms) {
++    if (!startup())
++        return ERR_CONNECT;
++
++    struct addrinfo hints = {};
++    hints.ai_family = AF_UNSPEC;
++    hints.ai_socktype = SOCK_STREAM;
++    hints.ai_protocol = IPPROTO_TCP;
++    struct addrinfo *addrs = nullptr;
++    if (getaddrinfo(host, std::to_string(port).c_str(), &hints, &addrs) != 0 || addrs == nullptr)
++        return ERR_RESOLVE;
++
++    int32_t result = ERR_CONNECT;
++    for (struct addrinfo *a = addrs; a != nullptr; a = a->ai_next) {
++        sock_t s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
++        if (s == BAD_SOCKET)
++            continue;
++        if (!set_nonblocking(s)) {
++            close_socket(s);
++            continue;
++        }
++
++        bool connected = ::connect(s, a->ai_addr, (int)a->ai_addrlen) == 0;
++        if (!connected) {
++            int e = last_error();
++            if (is_in_progress(e)) {
++                int w = wait_for(s, true, timeout_ms);
++                if (w == 1) {
++                    int so_error = 0;
++                    socklen_t len = sizeof so_error;
++                    if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&so_error, &len) == 0 && so_error == 0)
++                        connected = true;
++                    else
++                        e = so_error;
++                } else if (w == 0) {
++                    result = ERR_TIMEDOUT;
++                    close_socket(s);
++                    continue;
++                }
++            }
++            if (!connected) {
++                result = is_refused(e) ? ERR_REFUSED : (is_timedout(e) ? ERR_TIMEDOUT : ERR_CONNECT);
++                close_socket(s);
++                continue;
++            }
++        }
++
++        int one = 1;
++        setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
++        result = next_handle++;
++        sockets[result] = s;
++        break;
++    }
++    freeaddrinfo(addrs);
++    return result;
++}
++
++int32_t mkxpz_net::send_all(int32_t handle, const uint8_t *data, int32_t len, int32_t timeout_ms) {
++    sock_t s;
++    if (!lookup(handle, s))
++        return ERR_BADHANDLE;
++    int32_t sent = 0;
++    while (sent < len) {
++        int n = ::send(s, (const char *)data + sent, len - sent, SEND_FLAGS);
++        if (n > 0) {
++            sent += n;
++            continue;
++        }
++        int e = last_error();
++        if (n < 0 && is_would_block(e)) {
++            if (wait_for(s, true, timeout_ms) != 1)
++                return ERR_TIMEDOUT;
++            continue;
++        }
++        return io_error(e);
++    }
++    return len;
++}
++
++int32_t mkxpz_net::recv(int32_t handle, uint8_t *buf, int32_t maxlen) {
++    sock_t s;
++    if (!lookup(handle, s))
++        return ERR_BADHANDLE;
++    if (maxlen <= 0)
++        return 0;
++    int n = ::recv(s, (char *)buf, maxlen, 0);
++    if (n >= 0)
++        return n;
++    int e = last_error();
++    if (is_would_block(e))
++        return WOULD_BLOCK;
++    return io_error(e);
++}
++
++int32_t mkxpz_net::wait_readable(int32_t handle, int32_t timeout_ms) {
++    sock_t s;
++    if (!lookup(handle, s))
++        return ERR_BADHANDLE;
++    int r = wait_for(s, false, timeout_ms);
++    return r < 0 ? io_error(last_error()) : r;
++}
++
++void mkxpz_net::close(int32_t handle) {
++    sock_t s;
++    if (lookup(handle, s)) {
++        close_socket(s);
++        sockets.erase(handle);
++    }
++}
++
++void mkxpz_net::close_all() {
++    for (auto &entry : sockets)
++        close_socket(entry.second);
++    sockets.clear();
++}
+--- /dev/null
++++ b/binding-sandbox/socket-binding.h
+@@ -0,0 +1,33 @@
++/*
++** socket-binding.h
++**
++** This file is part of mkxp.
++**
++** mkxp is free software: you can redistribute it and/or modify
++** it under the terms of the GNU General Public License as published by
++** the Free Software Foundation, either version 2 of the License, or
++** (at your option) any later version.
++**
++** mkxp is distributed in the hope that it will be useful,
++** but WITHOUT ANY WARRANTY; without even the implied warranty of
++** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++** GNU General Public License for more details.
++**
++** You should have received a copy of the GNU General Public License
++** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#ifndef MKXPZ_SANDBOX_SOCKET_BINDING_H
++#define MKXPZ_SANDBOX_SOCKET_BINDING_H
++
++#include "binding-util.h"
++
++namespace mkxp_sandbox {
++    // Defines the MKXPZNet module: host TCP client sockets that the startup script in
++    // sandbox.cpp wraps as TCPSocket (the WASI Ruby has no socket extension).
++    struct socket_binding_init : boost::asio::coroutine {
++        void operator()();
++    };
++}
++
++#endif // MKXPZ_SANDBOX_SOCKET_BINDING_H
+--- /dev/null
++++ b/binding-sandbox/socket-binding.cpp
+@@ -0,0 +1,175 @@
++/*
++** socket-binding.cpp
++**
++** This file is part of mkxp.
++**
++** mkxp is free software: you can redistribute it and/or modify
++** it under the terms of the GNU General Public License as published by
++** the Free Software Foundation, either version 2 of the License, or
++** (at your option) any later version.
++**
++** mkxp is distributed in the hope that it will be useful,
++** but WITHOUT ANY WARRANTY; without even the implied warranty of
++** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++** GNU General Public License for more details.
++**
++** You should have received a copy of the GNU General Public License
++** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// MKXPZNet: the native half of the sandbox's TCPSocket. Results are Integers (a handle,
++// a byte count or a negative mkxpz_net error code) so the Ruby half raises the exceptions.
++// Sockets live on the host and are not part of save states.
++
++#include <cstring>
++#include <vector>
++
++#include "socket-binding.h"
++#include "netsocket.h"
++
++using namespace mkxp_sandbox;
++
++static VALUE net_module;
++
++// Bytes read by the last MKXPZNet.recv, copied into a Ruby string afterwards.
++static std::vector<uint8_t> recv_buffer;
++
++// MKXPZNet.connect(host, port, timeout_ms) -> handle or error code
++static VALUE net_connect(VALUE self, VALUE host, VALUE port, VALUE timeout_ms) {
++    struct coro : boost::asio::coroutine {
++        typedef decl_slots<wasm_ptr_t, int32_t, int32_t, int32_t, VALUE> slots;
++
++        VALUE operator()(VALUE self, VALUE host, VALUE port, VALUE timeout_ms) {
++            BOOST_ASIO_CORO_REENTER (this) {
++                SANDBOX_AWAIT_S(0, rb_string_value_cstr, &host);
++                SANDBOX_AWAIT_S(1, rb_num2int, port);
++                SANDBOX_AWAIT_S(2, rb_num2int, timeout_ms);
++                // Not inside the AWAIT: its arguments are evaluated again on every resume.
++                SANDBOX_SLOT(3) = mkxpz_net::connect(sb()->str(SANDBOX_SLOT(0)), SANDBOX_SLOT(1), SANDBOX_SLOT(2));
++                SANDBOX_AWAIT_S(4, rb_ll2inum, SANDBOX_SLOT(3));
++            }
++
++            return SANDBOX_SLOT(4);
++        }
++    };
++
++    return sb()->bind<struct coro>()()(self, host, port, timeout_ms);
++}
++
++// MKXPZNet.send(handle, string, timeout_ms) -> bytes sent or error code
++static VALUE net_send(VALUE self, VALUE handle, VALUE str, VALUE timeout_ms) {
++    struct coro : boost::asio::coroutine {
++        typedef decl_slots<wasm_ptr_t, int32_t, int32_t, int32_t, int32_t, VALUE> slots;
++
++        VALUE operator()(VALUE self, VALUE handle, VALUE str, VALUE timeout_ms) {
++            BOOST_ASIO_CORO_REENTER (this) {
++                SANDBOX_AWAIT_S(2, rb_num2int, handle);
++                SANDBOX_AWAIT_S(3, rb_num2int, timeout_ms);
++                SANDBOX_AWAIT_S(0, rb_string_value_ptr, &str);
++                SANDBOX_AWAIT_S(1, get_bytesize, str);
++                if (SANDBOX_SLOT(1) > 0) {
++                    sb()->check_bounds(SANDBOX_SLOT(0), SANDBOX_SLOT(1));
++                    SANDBOX_SLOT(4) = mkxpz_net::send_all(SANDBOX_SLOT(2), &sb()->ref<uint8_t>(SANDBOX_SLOT(0)), SANDBOX_SLOT(1), SANDBOX_SLOT(3));
++                } else {
++                    SANDBOX_SLOT(4) = 0;
++                }
++                SANDBOX_AWAIT_S(5, rb_ll2inum, SANDBOX_SLOT(4));
++            }
++
++            return SANDBOX_SLOT(5);
++        }
++    };
++
++    return sb()->bind<struct coro>()()(self, handle, str, timeout_ms);
++}
++
++// MKXPZNet.recv(handle, maxlen) -> String (empty at end of stream), nil if no data yet,
++// or error code
++static VALUE net_recv(VALUE self, VALUE handle, VALUE maxlen) {
++    struct coro : boost::asio::coroutine {
++        typedef decl_slots<wasm_ptr_t, VALUE, int32_t, int32_t, int32_t> slots;
++
++        VALUE operator()(VALUE self, VALUE handle, VALUE maxlen) {
++            BOOST_ASIO_CORO_REENTER (this) {
++                SANDBOX_AWAIT_S(3, rb_num2int, handle);
++                SANDBOX_AWAIT_S(4, rb_num2int, maxlen);
++                if (SANDBOX_SLOT(4) < 0)
++                    SANDBOX_SLOT(4) = 0;
++                if (SANDBOX_SLOT(4) > 0x100000)
++                    SANDBOX_SLOT(4) = 0x100000;
++                recv_buffer.resize(SANDBOX_SLOT(4) > 0 ? SANDBOX_SLOT(4) : 1);
++                SANDBOX_SLOT(2) = mkxpz_net::recv(SANDBOX_SLOT(3), recv_buffer.data(), SANDBOX_SLOT(4));
++
++                if (SANDBOX_SLOT(2) == mkxpz_net::WOULD_BLOCK) {
++                    SANDBOX_SLOT(1) = SANDBOX_NIL;
++                } else if (SANDBOX_SLOT(2) < 0) {
++                    SANDBOX_AWAIT_S(1, rb_ll2inum, SANDBOX_SLOT(2));
++                } else {
++                    SANDBOX_AWAIT_S(1, rb_str_new_cstr, "");
++                    if (SANDBOX_SLOT(2) > 0) {
++                        SANDBOX_AWAIT(rb_str_resize, SANDBOX_SLOT(1), SANDBOX_SLOT(2));
++                        SANDBOX_AWAIT_S(0, rb_string_value_ptr, &SANDBOX_SLOT(1));
++                        sb()->check_bounds(SANDBOX_SLOT(0), SANDBOX_SLOT(2));
++                        std::memcpy(&sb()->ref<uint8_t>(SANDBOX_SLOT(0)), recv_buffer.data(), SANDBOX_SLOT(2));
++                    }
++                }
++            }
++
++            return SANDBOX_SLOT(1);
++        }
++    };
++
++    return sb()->bind<struct coro>()()(self, handle, maxlen);
++}
++
++// MKXPZNet.wait_readable(handle, timeout_ms) -> 1 (readable), 0 (timed out) or error code
++static VALUE net_wait_readable(VALUE self, VALUE handle, VALUE timeout_ms) {
++    struct coro : boost::asio::coroutine {
++        typedef decl_slots<int32_t, int32_t, int32_t, VALUE> slots;
++
++        VALUE operator()(VALUE self, VALUE handle, VALUE timeout_ms) {
++            BOOST_ASIO_CORO_REENTER (this) {
++                SANDBOX_AWAIT_S(0, rb_num2int, handle);
++                SANDBOX_AWAIT_S(1, rb_num2int, timeout_ms);
++                SANDBOX_SLOT(2) = mkxpz_net::wait_readable(SANDBOX_SLOT(0), SANDBOX_SLOT(1));
++                SANDBOX_AWAIT_S(3, rb_ll2inum, SANDBOX_SLOT(2));
++            }
++
++            return SANDBOX_SLOT(3);
++        }
++    };
++
++    return sb()->bind<struct coro>()()(self, handle, timeout_ms);
++}
++
++// MKXPZNet.close(handle) -> nil
++static VALUE net_close(VALUE self, VALUE handle) {
++    struct coro : boost::asio::coroutine {
++        typedef decl_slots<int32_t> slots;
++
++        VALUE operator()(VALUE self, VALUE handle) {
++            BOOST_ASIO_CORO_REENTER (this) {
++                SANDBOX_AWAIT_S(0, rb_num2int, handle);
++                mkxpz_net::close(SANDBOX_SLOT(0));
++            }
++
++            return SANDBOX_NIL;
++        }
++    };
++
++    return sb()->bind<struct coro>()()(self, handle);
++}
++
++void socket_binding_init::operator()() {
++    BOOST_ASIO_CORO_REENTER (this) {
++        // A reset starts a new Ruby VM; its old sockets are unreachable now.
++        mkxpz_net::close_all();
++
++        SANDBOX_AWAIT_R(net_module, rb_define_module, "MKXPZNet");
++        SANDBOX_AWAIT(rb_define_module_function, net_module, "connect", (VALUE (*)(ANYARGS))net_connect, 3);
++        SANDBOX_AWAIT(rb_define_module_function, net_module, "send", (VALUE (*)(ANYARGS))net_send, 3);
++        SANDBOX_AWAIT(rb_define_module_function, net_module, "recv", (VALUE (*)(ANYARGS))net_recv, 2);
++        SANDBOX_AWAIT(rb_define_module_function, net_module, "wait_readable", (VALUE (*)(ANYARGS))net_wait_readable, 2);
++        SANDBOX_AWAIT(rb_define_module_function, net_module, "close", (VALUE (*)(ANYARGS))net_close, 1);
++    }
++}

@@ -3,8 +3,11 @@
 # Run on Windows with the Windows SDK installed (for makeappx.exe and signtool.exe):
 #   powershell -ExecutionPolicy Bypass -File repack-retroarch.ps1 -Appx <RetroArch .appx> -Core <mkxp-z_libretro.dll> -Out <folder>
 # Output: <Out>\RetroArch-mkxp-z_x64.appx, signed with a self-signed "CN=libretro" certificate
-# (the publisher in RetroArch's manifest), plus the .cer. Install it through Xbox Device Portal
-# after uninstalling any other RetroArch build: same identity, different signature.
+# (the publisher in RetroArch's manifest), plus the .cer. Install it through Xbox Device Portal.
+# The 4th part of the package version goes up on every repack (hours since 2026-01-01, or one
+# more than the last repack's, kept in <Out>\last-revision.txt), so each repack installs as an
+# update over the last one and keeps LocalState (uploaded games, saves).
+# Before the first install, uninstall any other RetroArch build: same identity, different signature.
 param(
     [Parameter(Mandatory = $true)][string]$Appx,
     [Parameter(Mandatory = $true)][string]$Core,
@@ -34,6 +37,22 @@ foreach ($f in 'AppxSignature.p7x', 'AppxBlockMap.xml', 'AppxMetadata') {
     if (Test-Path $p) { Remove-Item -Recurse -Force $p }
 }
 
+# Bump the revision so this installs as an update (keeps LocalState).
+$manifest = Join-Path $work 'AppxManifest.xml'
+$xml = [System.IO.File]::ReadAllText($manifest)
+$revFile = Join-Path $Out 'last-revision.txt'
+$rev = [int](((Get-Date) - [datetime]'2026-01-01').TotalHours)
+if (Test-Path $revFile) {
+    $last = [int](Get-Content $revFile -Raw).Trim()
+    if ($rev -le $last) { $rev = $last + 1 }
+}
+if ($rev -gt 65535) { throw "Package revision $rev is over 65535; bump the 3rd version part instead." }
+$identity = [regex]'(<Identity\b[^>]*\bVersion=")(\d+)\.(\d+)\.(\d+)\.\d+(")'
+if (-not $identity.IsMatch($xml)) { throw 'Identity Version not found in AppxManifest.xml' }
+$xml = $identity.Replace($xml, { param($m) "$($m.Groups[1].Value)$($m.Groups[2].Value).$($m.Groups[3].Value).$($m.Groups[4].Value).$rev$($m.Groups[5].Value)" }, 1)
+[System.IO.File]::WriteAllText($manifest, $xml)
+Write-Host "Package version revision: $rev"
+
 $cores = Join-Path $work 'cores'
 New-Item -ItemType Directory -Force -Path $cores | Out-Null
 Copy-Item $Core (Join-Path $cores 'mkxp-z_libretro.dll') -Force
@@ -54,5 +73,6 @@ if (-not $cert) {
 if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)" }
 Export-Certificate -Cert $cert -FilePath (Join-Path $Out 'RetroArch-mkxp-z_x64.cer') | Out-Null
 
+Set-Content -Path $revFile -Value $rev
 Remove-Item -Recurse -Force $work
-Write-Host "Done: $pkg"
+Write-Host "Done: $pkg (version revision $rev)"
