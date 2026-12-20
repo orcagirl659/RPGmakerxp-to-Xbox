@@ -1,0 +1,122 @@
+Add Input::D, Input::E and Input::F (button codes 30-32).
+
+Pokemon Reborn ships a mkxp-z fork with three extra virtual buttons (bindingNames
+d/e/f in its mkxp.json): D = hold to run, E = toggle turbo, F = mute. Its System
+script reads Input::E every frame, so without these constants the game dies with
+NameError at the title screen.
+
+Defaults: E (turbo) on RetroPad Select (the Xbox View button, otherwise unused);
+D and F unbound. All three get core options so they can be remapped in RetroArch.
+
+diff --git a/binding-sandbox/input-binding.cpp b/binding-sandbox/input-binding.cpp
+index 6b7f3e5..c62b5a0 100644
+--- a/binding-sandbox/input-binding.cpp
++++ b/binding-sandbox/input-binding.cpp
+@@ -55,6 +55,9 @@ struct {
+     {"F7", Input::F7},
+     {"F8", Input::F8},
+     {"F9", Input::F9},
++    {"D", Input::D},
++    {"E", Input::E},
++    {"F", Input::F},
+     {"MOUSELEFT", Input::MouseLeft},
+     {"MOUSEMIDDLE", Input::MouseMiddle},
+     {"MOUSERIGHT", Input::MouseRight},
+diff --git a/src/core-options.h b/src/core-options.h
+index 9e341b5..864fea2 100644
+--- a/src/core-options.h
++++ b/src/core-options.h
+@@ -94,6 +94,9 @@ static const struct retro_core_option_v2_category core_option_categories[] = {
+     {"button-27", "Same as Input::F7"}, \
+     {"button-28", "Same as Input::F8"}, \
+     {"button-29", "Same as Input::F9"}, \
++    {"button-30", "Same as Input::D"}, \
++    {"button-31", "Same as Input::E"}, \
++    {"button-32", "Same as Input::F"}, \
+     {"button-38", "Same as Input::MOUSELEFT"}, \
+     {"button-39", "Same as Input::MOUSEMIDDLE"}, \
+     {"button-40", "Same as Input::MOUSERIGHT"}, \
+@@ -1068,6 +1071,51 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         },
+         "default",
+     },
++    {
++        "mkxp-z_button-30",
++        "Input::D Button Binding",
++        "Input::D",
++        "Non-standard button used by some games (Pokemon Reborn: hold to run).",
++        nullptr,
++        "button",
++        {
++            {"default", "Default (None)"},
++            {"none", "None"},
++            RETROPAD_OPTIONS
++            {nullptr, nullptr},
++        },
++        "default",
++    },
++    {
++        "mkxp-z_button-31",
++        "Input::E Button Binding",
++        "Input::E",
++        "Non-standard button used by some games (Pokemon Reborn: toggle turbo).",
++        nullptr,
++        "button",
++        {
++            {"default", "Default (Select on Port 1)"},
++            {"none", "None"},
++            RETROPAD_OPTIONS
++            {nullptr, nullptr},
++        },
++        "default",
++    },
++    {
++        "mkxp-z_button-32",
++        "Input::F Button Binding",
++        "Input::F",
++        "Non-standard button used by some games (Pokemon Reborn: mute/unmute).",
++        nullptr,
++        "button",
++        {
++            {"default", "Default (None)"},
++            {"none", "None"},
++            RETROPAD_OPTIONS
++            {nullptr, nullptr},
++        },
++        "default",
++    },
+     {
+         "mkxp-z_button-38",
+         "Input::MOUSELEFT Button Binding",
+diff --git a/src/input/input-retro.cpp b/src/input/input-retro.cpp
+index 14d2508..b80309f 100644
+--- a/src/input/input-retro.cpp
++++ b/src/input/input-retro.cpp
+@@ -63,9 +63,9 @@ const struct mkxp_input_retro_binding mkxpDefaultButtonMapping[NUM_BUTTONCODES]
+     /* Input::F7 */ {NONE},
+     /* Input::F8 */ {NONE},
+     /* Input::F9 */ {NONE},
+-    {},
+-    {},
+-    {},
++    /* Input::D */ {NONE},
++    /* Input::E */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_SELECT},
++    /* Input::F */ {NONE},
+     {},
+     {},
+     {},
+diff --git a/src/input/input.h b/src/input/input.h
+index 82003b0..78f2b93 100644
+--- a/src/input/input.h
++++ b/src/input/input.h
+@@ -128,6 +128,10 @@ public:
+ 
+ 		F5 = 25, F6 = 26, F7 = 27, F8 = 28, F9 = 29,
+ 
++		/* Extra virtual buttons from the mkxp-z fork used by Pokemon Reborn
++		 * (bindingNames d/e/f in its mkxp.json) */
++		D = 30, E = 31, F = 32,
++
+ 		/* Non-standard extensions */
+ 		MouseLeft = 38, MouseMiddle = 39, MouseRight = 40,
+         MouseX1 = 41, MouseX2 = 42

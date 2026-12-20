@@ -1,0 +1,16 @@
+# RetroArch core info for mkxp-z (libretro core from mkxp-z PR #255). Goes in RetroArch's "info" folder.
+# supported_extensions and needs_fullpath match retro_get_system_info() in upstream/mkxp-z/src/core.cpp.
+display_name = "RPG Maker XP/VX/VX Ace (mkxp-z)"
+authors = "mkxp-z contributors"
+supported_extensions = "ini|json|rxproj|rvproj|rvproj2|mkxpz|zip|7z"
+corename = "mkxp-z"
+categories = "Game"
+license = "GPLv2+"
+permissions = ""
+display_version = "PR #255"
+manufacturer = "Enterbrain"
+systemname = "RPG Maker"
+systemid = "rpg_maker"
+database = ""
+supports_no_game = "false"
+needs_fullpath = "true"

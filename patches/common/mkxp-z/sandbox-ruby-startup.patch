@@ -1,0 +1,96 @@
+Sandbox Ruby startup fixes:
+- Put the /Dist arch dir on $LOAD_PATH and preload rbconfig: RubyGems is disabled in the
+  sandbox, so RbConfig (which desktop mkxp-z gets via gem_prelude) was missing.
+- Stub out the socket extension: the WASI Ruby has none, so require 'socket'
+  (Reborn's Online/Network script) raised LoadError at boot.
+- Mark io/wait loaded when its extension is missing: net/protocol requires it, and
+  Reborn's Updater loads net/http with a rescue that cannot catch LoadError.
+- Stub OpenSSL (no extension in the sandbox): SSLContext.new raises SSLError, a
+  StandardError, so the Updater's HTTPS version check fails gracefully.
+- Stub Discord (Reborn's rich presence loads a native discord.so, and the sandbox
+  cannot dlopen): every method is a no-op.
+- Add Audio.se_play_position (Reborn's fork plays positional SEs) as a plain se_play
+  that ignores x/y/z.
+
+diff --git a/binding-sandbox/sandbox.cpp b/binding-sandbox/sandbox.cpp
+index d2b9d8f..b4503cb 100644
+--- a/binding-sandbox/sandbox.cpp
++++ b/binding-sandbox/sandbox.cpp
+@@ -69,6 +69,77 @@ sandbox::sandbox(const Config &conf) : sandbox_instance(new struct w2c_mkxp__san
+     // Determine Ruby command-line arguments
+     std::vector<std::string> args{"mkxp-z"};
+     args.push_back("-EUTF-8"); // Sets the default external encoding to UTF-8
++    // The sandbox never puts /Dist on $LOAD_PATH, and RubyGems is disabled, so
++    // RbConfig (which desktop mkxp-z gets via gem_prelude) is otherwise missing.
++    // Its arch dir holds only rbconfig.rb, so it cannot shadow game stdlib files.
++    args.push_back("-I/Dist/lib/ruby/3.3.0/wasm32-wasip2");
++    args.push_back("-rrbconfig");
++    // The WASI Ruby has no socket extension, so `require 'socket'` (Reborn's online
++    // features, for example) would abort the game. Mark socket as loaded and define
++    // socket classes whose constructors raise SocketError, which games can rescue.
++    // net/protocol also requires io/wait, whose extension is missing too; since
++    // Ruby 3.2 its wait methods are core IO, so marking it loaded is enough.
++    // (Do not probe with require+rescue here: a failed require this early traps the sandbox.)
++    args.push_back("-e");
++    args.push_back(
++        "unless defined?(BasicSocket)\n"
++        "  $LOADED_FEATURES << 'socket.rb' << 'socket.so'\n"
++        "  class SocketError < StandardError; end\n"
++        "  class BasicSocket < IO\n"
++        "    def self.new(*, **) = raise(SocketError, 'networking is not available in the mkxp-z sandbox')\n"
++        "    def self.open(*, **) = new\n"
++        "  end\n"
++        "  class Socket < BasicSocket; end\n"
++        "  class IPSocket < BasicSocket; end\n"
++        "  class TCPSocket < IPSocket; end\n"
++        "  class TCPServer < TCPSocket; end\n"
++        "  class UDPSocket < IPSocket; end\n"
++        "end\n"
++        "$LOADED_FEATURES << 'io/wait.rb' << 'io/wait.so' unless IO.method_defined?(:nread)\n"
++        // No openssl extension either: net/http autoloads OpenSSL for VERIFY_PEER and
++        // SSLContext. Provide a stub whose SSLContext raises a StandardError, so HTTPS
++        // requests fail in a way game code can rescue.
++        "unless defined?(OpenSSL)\n"
++        "  $LOADED_FEATURES << 'openssl.rb' << 'openssl.so'\n"
++        "  module OpenSSL\n"
++        "    class OpenSSLError < StandardError; end\n"
++        "    module SSL\n"
++        "      VERIFY_NONE = 0\n"
++        "      VERIFY_PEER = 1\n"
++        "      class SSLError < OpenSSLError; end\n"
++        "      class SSLContext\n"
++        "        def initialize(*) = raise(SSLError, 'SSL is not available in the mkxp-z sandbox')\n"
++        "      end\n"
++        "    end\n"
++        "  end\n"
++        "end\n"
++        // Games such as Reborn require a native discord.so (Discord rich presence);
++        // the sandbox cannot dlopen, so provide a no-op Discord module instead.
++        "unless defined?(Discord)\n"
++        "  $LOADED_FEATURES << 'discord.rb' << 'discord.so'\n"
++        "  module Discord\n"
++        "    def self.connect(*) = false\n"
++        "    def self.connected? = false\n"
++        "    def self.disconnect(*) = nil\n"
++        "    def self.update(*) = nil\n"
++        "    def self.update_activity(*) = nil\n"
++        "  end\n"
++        "end\n"
++        // Reborn's mkxp-z fork has positional sound effects (se_play_position with
++        // x/y/z); upstream does not, so fall back to a plain se_play.
++        "module Audio\n"
++        "  unless respond_to?(:se_play_position)\n"
++        "    def self.se_play_position(name, volume = 100, pitch = 100, *) = se_play(name, volume, pitch)\n"
++        "  end\n"
++        "end\n"
++        // Reborn's fork also exposes TilemapUtils.updateAutoTiles; upstream's Tilemap
++        // animates autotiles on its own (the game skips the call under JoiPlay too).
++        "unless defined?(TilemapUtils)\n"
++        "  module TilemapUtils\n"
++        "    def self.updateAutoTiles(*) = nil\n"
++        "  end\n"
++        "end\n"
++    );
+     args.push_back("-e ");
+ 
+     // Copy all the command-line arguments into the sandbox (sandboxed code can't access memory that's outside the sandbox!)

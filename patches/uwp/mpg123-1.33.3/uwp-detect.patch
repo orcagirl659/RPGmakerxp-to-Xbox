@@ -1,0 +1,37 @@
+# UWP: mpg123 only detects UWP under MSVC, so under mingw it compiled its desktop path helpers, which need
+# shlwapi (PathCombineW, PathIsRelativeW, PathIsUNCW: not allowed in UWP). Detect UWP with any compiler.
+
+--- a/src/compat/compat.c	2026-12-19 18:35:54.777738106 -0600
++++ b/src/compat/compat.c	2026-12-19 18:36:10.215216245 -0600
+@@ -16,12 +16,12 @@
+ 
+ #ifdef _MSC_VER
+ #include <io.h>
++#endif
+ 
++/* Detect UWP with any compiler, not only MSVC (e.g. llvm-mingw's *-mingw32uwp). */
+ #if(defined(WINAPI_FAMILY) && (WINAPI_FAMILY==WINAPI_FAMILY_APP))
+ #define WINDOWS_UWP
+ #endif
+-
+-#endif
+ #ifdef HAVE_SYS_STAT_H
+ #  include <sys/stat.h>
+ #endif
+--- a/src/compat/compat_dl.c	2026-12-19 18:35:54.777797262 -0600
++++ b/src/compat/compat_dl.c	2026-12-19 18:36:10.215271490 -0600
+@@ -18,12 +18,12 @@
+ 
+ #ifdef _MSC_VER
+ #include <io.h>
++#endif
+ 
++/* Detect UWP with any compiler, not only MSVC (e.g. llvm-mingw's *-mingw32uwp). */
+ #if(defined(WINAPI_FAMILY) && (WINAPI_FAMILY==WINAPI_FAMILY_APP))
+ #define WINDOWS_UWP
+ #endif
+-
+-#endif
+ #ifdef HAVE_SYS_STAT_H
+ #  include <sys/stat.h>
+ #endif

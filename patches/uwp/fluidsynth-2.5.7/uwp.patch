@@ -1,0 +1,43 @@
+# UWP: FluidSynth's WASAPI driver uses desktop-only APIs but is enabled whenever its headers exist (mingw ships
+# them), so require the desktop API family. Also, the UWP toolchain defines UNICODE without _UNICODE, which made
+# fluid_get_windows_error() mix up TCHAR and char.
+
+--- a/CMakeLists.txt	2026-12-19 18:31:57.761255006 -0600
++++ b/CMakeLists.txt	2026-12-19 18:32:07.435263040 -0600
+@@ -335,7 +335,15 @@
+     set ( WAVEOUT_SUPPORT 1 )
+   endif ()
+ 
+-  if ( enable-wasapi AND HAVE_WASAPI_HEADERS AND HAVE_OBJBASE_H)
++  # UWP: WASAPI here uses desktop-only APIs, and mingw ships the headers anyway; require the desktop API family.
++  include ( CheckCSourceCompiles )
++  check_c_source_compiles ( "#include <winapifamily.h>
++#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
++#error not desktop
++#endif
++int main(void) { return 0; }" FLUID_WINDOWS_DESKTOP_API )
++
++  if ( enable-wasapi AND HAVE_WASAPI_HEADERS AND HAVE_OBJBASE_H AND FLUID_WINDOWS_DESKTOP_API )
+     set ( WINDOWS_LIBS "${WINDOWS_LIBS};ole32" )
+     set ( WASAPI_SUPPORT 1 )
+   endif ()
+--- a/src/utils/fluid_sys.c	2026-12-19 18:31:57.762836223 -0600
++++ b/src/utils/fluid_sys.c	2026-12-19 18:32:07.437750734 -0600
+@@ -1759,7 +1759,7 @@
+ 
+ char* fluid_get_windows_error(void)
+ {
+-#ifdef _UNICODE
++#if defined(_UNICODE) || defined(UNICODE) /* TCHAR follows UNICODE; the UWP toolchain sets only UNICODE */
+     TCHAR err[FLUID_WINDOWS_MEX_ERROR_LEN];
+     static char ascii_err[FLUID_WINDOWS_MEX_ERROR_LEN];
+ #else
+@@ -1774,7 +1774,7 @@
+                   sizeof(err)/sizeof(err[0]),
+                   NULL);
+ 
+-#ifdef _UNICODE
++#if defined(_UNICODE) || defined(UNICODE)
+     WideCharToMultiByte(CP_UTF8, 0, err, -1, ascii_err, sizeof(ascii_err)/sizeof(ascii_err[0]), 0, 0);
+     return ascii_err;
+ #else

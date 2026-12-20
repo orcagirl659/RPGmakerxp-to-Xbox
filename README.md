@@ -24,7 +24,7 @@ inside **RetroArch's UWP build** on the Xbox.
 
 ## Milestones
 
-- [ ] M1: Stage 1 sandbox builds locally
+- [x] M1: Stage 1 sandbox builds locally
 - [ ] M2: Desktop win64 core (upstream target) runs Reborn in desktop RetroArch on the VM (baseline)
 - [ ] M3: UWP x64 core builds and loads in RetroArch UWP (ANGLE) on the VM
 - [ ] M4: Same package runs on the Xbox in Dev Mode and boots Reborn to its title screen

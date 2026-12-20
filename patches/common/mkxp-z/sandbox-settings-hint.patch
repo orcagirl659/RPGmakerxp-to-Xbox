@@ -1,0 +1,30 @@
+System.show_settings and the F1 key: desktop mkxp-z opens its SDL key-binding window;
+under libretro show an on-screen hint pointing to the RetroArch menu instead.
+
+diff --git a/binding-sandbox/binding-sandbox.cpp b/binding-sandbox/binding-sandbox.cpp
+index 091d405..43c0218 100644
+--- a/binding-sandbox/binding-sandbox.cpp
++++ b/binding-sandbox/binding-sandbox.cpp
+@@ -371,6 +371,9 @@ static VALUE set_window_title(VALUE self, VALUE value) {
+ }
+ 
+ static VALUE show_settings(VALUE self) {
++    // Desktop mkxp-z opens its own SDL key-binding window here (F1). Under libretro the
++    // bindings live in the frontend, so point the player there instead.
++    mkxp_retro::display_message(RETRO_LOG_INFO, "Configure controls: open the RetroArch menu > Quick Menu > Controls, or Core Options > Input");
+     return SANDBOX_NIL;
+ }
+ 
+--- a/src/input/input-retro.cpp
++++ b/src/input/input-retro.cpp
+@@ -1441,6 +1441,10 @@
+     p->updateDir4();
+     p->updateDir8();
+     p->updateRawKeyStates();
++    // Desktop mkxp-z opens its key-binding window on F1 (SDL scancode 58); under libretro
++    // the bindings live in the frontend, so tell the player where to find them.
++    if (p->rawKeyStates[58] && !p->rawKeyStatesOld[58] && !mkxp_retro::text_input_mode)
++        mkxp_retro::display_message(RETRO_LOG_INFO, "Configure controls: open the RetroArch menu > Quick Menu > Controls, or Core Options > Input");
+     p->updateRawButtonStates();
+     p->updateRepeat();
+     p->updateRawRepeat();

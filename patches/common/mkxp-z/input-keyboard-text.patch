@@ -1,0 +1,309 @@
+Keyboard support for the libretro core (apply after input-extra-buttons.patch):
+- keyboard keys drive game buttons directly (Pokemon Reborn layout: desktop RGSS1 defaults plus
+  Shift hold = D run, Tab/M/T = E turbo, F7 = F mute), so input works with RetroArch Game Focus on
+- implement text input (Input.text_input / Input.gets) from the keyboard callback characters
+- derive typed characters from keycodes (US layout) when the frontend sends none (dinput)
+- Input.*ex? take Integer = Windows virtual-key, Symbol = SDL scancode name (as on desktop;
+  upstream sandbox read Integers as scancodes, so 0x0D Enter became J)
+- Input.text_input= converts the Ruby value with SANDBOX_VALUE_TO_BOOL (nil was read as true)
+
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -249,6 +249,8 @@
+     retro_input_state_t input_state;
+     struct retro_hw_render_callback hw_render;
+     bool keyboard_state[RETROK_LAST];
++    bool text_input_mode;
++    std::string text_input_buffer;
+     bool input_polled;
+     unsigned int sample_rate;
+ 
+@@ -1457,9 +1459,49 @@
+             if (keycode < RETROK_LAST) {
+                 keyboard_state[keycode] = down;
+             }
++            // Some RetroArch input drivers (e.g. dinput on Windows) send key events with
++            // no character. Once a frontend sends real characters we trust those;
++            // until then, derive one from the keycode with a US layout.
++            static bool frontend_sends_chars = false;
++            if (character != 0)
++                frontend_sends_chars = true;
++            else if (down && text_input_mode && !frontend_sends_chars) {
++                const bool shift = (key_modifiers & RETROKMOD_SHIFT) != 0;
++                const bool caps = (key_modifiers & RETROKMOD_CAPSLOCK) != 0;
++                if (keycode >= RETROK_a && keycode <= RETROK_z) {
++                    character = keycode - (shift != caps ? 0x20 : 0);
++                } else if (keycode >= RETROK_KP0 && keycode <= RETROK_KP9) {
++                    character = '0' + (keycode - RETROK_KP0);
++                } else if (keycode >= 0x20 && keycode < 0x7f) {
++                    static const char unshifted[] = "1234567890-=[]\\;',./`";
++                    static const char shifted[]   = "!@#$%^&*()_+{}|:\"<>?~";
++                    const char *pos = shift ? std::strchr(unshifted, (int)keycode) : nullptr;
++                    character = pos ? shifted[pos - unshifted] : keycode;
++                }
++            }
++            // Collect typed characters (as UTF-8) for Input.gets while text input is on.
++            if (down && text_input_mode && character >= 0x20 && character != 0x7f && character <= 0x10ffff) {
++                if (character < 0x80) {
++                    text_input_buffer += (char)character;
++                } else if (character < 0x800) {
++                    text_input_buffer += (char)(0xc0 | (character >> 6));
++                    text_input_buffer += (char)(0x80 | (character & 0x3f));
++                } else if (character < 0x10000) {
++                    text_input_buffer += (char)(0xe0 | (character >> 12));
++                    text_input_buffer += (char)(0x80 | ((character >> 6) & 0x3f));
++                    text_input_buffer += (char)(0x80 | (character & 0x3f));
++                } else {
++                    text_input_buffer += (char)(0xf0 | (character >> 18));
++                    text_input_buffer += (char)(0x80 | ((character >> 12) & 0x3f));
++                    text_input_buffer += (char)(0x80 | ((character >> 6) & 0x3f));
++                    text_input_buffer += (char)(0x80 | (character & 0x3f));
++                }
++            }
+         }
+     };
+     std::memset(keyboard_state, 0, sizeof keyboard_state);
++    text_input_mode = false;
++    text_input_buffer.clear();
+     environment(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, (void *)&keyboard);
+ }
+ 
+--- a/src/core.h
++++ b/src/core.h
+@@ -23,6 +23,7 @@
+ #define MKXPZ_CORE_H
+ 
+ #include <libretro.h>
++#include <string>
+ #include "sandbox.h"
+ #include "audio.h"
+ #include "filesystem.h"
+@@ -43,6 +44,8 @@
+     extern retro_input_state_t input_state;
+     extern struct retro_hw_render_callback hw_render;
+     extern bool keyboard_state[RETROK_LAST];
++    extern bool text_input_mode;
++    extern std::string text_input_buffer;
+     extern bool input_polled;
+     extern unsigned int sample_rate;
+ 
+--- a/src/input/input-retro.cpp
++++ b/src/input/input-retro.cpp
+@@ -1108,6 +1108,33 @@
+         std::memcpy(buttonStatesOld, buttonStates, sizeof buttonStates);
+         for (uint8_t i = 0; i < NUM_BUTTONCODES; ++i)
+             buttonStates[i] = getMappedState<false, false>(i);
++
++        // Keyboard keys also drive game buttons directly, so the keyboard works even
++        // when RetroArch's Game Focus stops translating keys into RetroPad buttons.
++        // Layout follows Pokemon Reborn's controls screen (a superset of the desktop
++        // mkxp-z RGSS1 defaults): Shift (hold) = D run, Tab/M/T = E turbo, F7 = F mute.
++        static const struct { enum retro_key key; Input::ButtonCode button; } kbDefaults[] = {
++            {RETROK_LEFT, Input::Left}, {RETROK_RIGHT, Input::Right},
++            {RETROK_UP, Input::Up}, {RETROK_DOWN, Input::Down},
++            {RETROK_SPACE, Input::C}, {RETROK_RETURN, Input::C},
++            {RETROK_KP_ENTER, Input::C}, {RETROK_c, Input::C},
++            {RETROK_ESCAPE, Input::B}, {RETROK_KP0, Input::B}, {RETROK_x, Input::B},
++            {RETROK_z, Input::A},
++            {RETROK_a, Input::X}, {RETROK_s, Input::Y}, {RETROK_d, Input::Z},
++            {RETROK_q, Input::L}, {RETROK_PAGEUP, Input::L},
++            {RETROK_w, Input::R}, {RETROK_PAGEDOWN, Input::R},
++            {RETROK_LSHIFT, Input::Shift}, {RETROK_RSHIFT, Input::Shift},
++            {RETROK_LSHIFT, Input::D}, {RETROK_RSHIFT, Input::D},
++            {RETROK_LCTRL, Input::Ctrl}, {RETROK_RCTRL, Input::Ctrl},
++            {RETROK_LALT, Input::Alt}, {RETROK_RALT, Input::Alt},
++            {RETROK_TAB, Input::E}, {RETROK_m, Input::E}, {RETROK_t, Input::E},
++            {RETROK_F5, Input::F5}, {RETROK_F6, Input::F6}, {RETROK_F7, Input::F7},
++            {RETROK_F7, Input::F}, {RETROK_F8, Input::F8}, {RETROK_F9, Input::F9},
++        };
++        if (!mkxp_retro::text_input_mode)
++            for (const auto &kb : kbDefaults)
++                if (keyboardStates[kb.key])
++                    buttonStates[kb.button] = true;
+     }
+ 
+     void updateDir4()
+@@ -1600,22 +1627,25 @@
+ 
+ bool Input::getTextInputMode()
+ {
+-    return false;
++    return mkxp_retro::text_input_mode;
+ }
+ 
+ void Input::setTextInputMode(bool mode)
+ {
+-
++    mkxp_retro::text_input_mode = mode;
++    mkxp_retro::text_input_buffer.clear();
+ }
+ 
+ const char *Input::getText()
+ {
+-    return "";
++    static std::string text;
++    text = mkxp_retro::text_input_buffer;
++    return text.c_str();
+ }
+ 
+ void Input::clearText()
+ {
+-
++    mkxp_retro::text_input_buffer.clear();
+ }
+ 
+ std::string Input::getClipboardText()
+--- a/binding-sandbox/input-binding.cpp
++++ b/binding-sandbox/input-binding.cpp
+@@ -91,6 +91,87 @@
+     }
+ };
+ 
++// Input.*ex? arguments, as desktop mkxp-z reads them: an Integer is a Windows
++// virtual-key code, a Symbol names an SDL scancode (e.g. :LEFT, :LALT, :F10).
++// The scancode values are SDL_SCANCODE_* (generated from src/input/input.cpp).
++#define KEY_ARG_VKEY 0x40000000
++static const std::unordered_map<std::string, int32_t> keyArgScancodes = {
++    {"NUMBER_0", 39}, {"NUMBER_1", 30}, {"NUMBER_2", 31}, {"NUMBER_3", 32}, {"NUMBER_4", 33},
++    {"NUMBER_5", 34}, {"NUMBER_6", 35}, {"NUMBER_7", 36}, {"NUMBER_8", 37}, {"NUMBER_9", 38},
++    {"A", 4}, {"AC_BACK", 270}, {"AC_BOOKMARKS", 274}, {"AC_FORWARD", 271}, {"AC_HOME", 269},
++    {"AC_REFRESH", 273}, {"AC_SEARCH", 268}, {"AC_STOP", 272}, {"AGAIN", 121}, {"ALTERASE", 153},
++    {"APOSTROPHE", 52}, {"APPLICATION", 101}, {"AUDIOMUTE", 262}, {"AUDIONEXT", 258},
++    {"AUDIOPLAY", 261}, {"AUDIOPREV", 259}, {"AUDIOSTOP", 260}, {"B", 5}, {"BACKSLASH", 49},
++    {"BACKSPACE", 42}, {"BRIGHTNESSDOWN", 275}, {"BRIGHTNESSUP", 276}, {"C", 6},
++    {"CALCULATOR", 266}, {"CANCEL", 155}, {"CAPSLOCK", 57}, {"CLEAR", 156}, {"CLEARAGAIN", 162},
++    {"COMMA", 54}, {"COMPUTER", 267}, {"COPY", 124}, {"CRSEL", 163}, {"CURRENCYSUBUNIT", 181},
++    {"CURRENCYUNIT", 180}, {"CUT", 123}, {"D", 7}, {"DECIMALSEPARATOR", 179}, {"DELETE", 76},
++    {"DISPLAYSWITCH", 277}, {"DOWN", 81}, {"E", 8}, {"EJECT", 281}, {"END", 77}, {"EQUALS", 46},
++    {"ESCAPE", 41}, {"EXECUTE", 116}, {"EXSEL", 164}, {"F", 9}, {"F1", 58}, {"F2", 59}, {"F3", 60},
++    {"F4", 61}, {"F5", 62}, {"F6", 63}, {"F7", 64}, {"F8", 65}, {"F9", 66}, {"F10", 67},
++    {"F11", 68}, {"F12", 69}, {"F13", 104}, {"F14", 105}, {"F15", 106}, {"F16", 107}, {"F17", 108},
++    {"F18", 109}, {"F19", 110}, {"F20", 111}, {"F21", 112}, {"F22", 113}, {"F23", 114},
++    {"F24", 115}, {"FIND", 126}, {"G", 10}, {"GRAVE", 53}, {"H", 11}, {"HELP", 117}, {"HOME", 74},
++    {"I", 12}, {"INSERT", 73}, {"J", 13}, {"K", 14}, {"KBDILLUMDOWN", 279}, {"KBDILLUMTOGGLE", 278},
++    {"KBDILLUMUP", 280}, {"KP_0", 98}, {"KP_00", 176}, {"KP_000", 177}, {"KP_1", 89}, {"KP_2", 90},
++    {"KP_3", 91}, {"KP_4", 92}, {"KP_5", 93}, {"KP_6", 94}, {"KP_7", 95}, {"KP_8", 96},
++    {"KP_9", 97}, {"KP_A", 188}, {"KP_AMPERSAND", 199}, {"KP_AT", 206}, {"KP_B", 189},
++    {"KP_BACKSPACE", 187}, {"KP_BINARY", 218}, {"KP_C", 190}, {"KP_CLEAR", 216},
++    {"KP_CLEARENTRY", 217}, {"KP_COLON", 203}, {"KP_COMMA", 133}, {"KP_D", 191},
++    {"KP_DBLAMPERSAND", 200}, {"KP_DBLVERTICALBAR", 202}, {"KP_DECIMAL", 220}, {"KP_DIVIDE", 84},
++    {"KP_E", 192}, {"KP_ENTER", 88}, {"KP_EQUALS", 103}, {"KP_EQUALSAS400", 134},
++    {"KP_EXCLAM", 207}, {"KP_F", 193}, {"KP_GREATER", 198}, {"KP_HASH", 204},
++    {"KP_HEXADECIMAL", 221}, {"KP_LEFTBRACE", 184}, {"KP_LEFTPAREN", 182}, {"KP_LESS", 197},
++    {"KP_MEMADD", 211}, {"KP_MEMCLEAR", 210}, {"KP_MEMDIVIDE", 214}, {"KP_MEMMULTIPLY", 213},
++    {"KP_MEMRECALL", 209}, {"KP_MEMSTORE", 208}, {"KP_MEMSUBTRACT", 212}, {"KP_MINUS", 86},
++    {"KP_MULTIPLY", 85}, {"KP_OCTAL", 219}, {"KP_PERCENT", 196}, {"KP_PERIOD", 99}, {"KP_PLUS", 87},
++    {"KP_PLUSMINUS", 215}, {"KP_POWER", 195}, {"KP_RIGHTBRACE", 185}, {"KP_RIGHTPAREN", 183},
++    {"KP_SPACE", 205}, {"KP_TAB", 186}, {"KP_VERTICALBAR", 201}, {"KP_XOR", 194}, {"L", 15},
++    {"LALT", 226}, {"LCTRL", 224}, {"LEFT", 80}, {"LEFTBRACKET", 47}, {"LGUI", 227},
++    {"LSHIFT", 225}, {"M", 16}, {"MAIL", 265}, {"MEDIASELECT", 263}, {"MENU", 118}, {"MINUS", 45},
++    {"MODE", 257}, {"MUTE", 127}, {"N", 17}, {"NUMLOCKCLEAR", 83}, {"O", 18}, {"OPER", 161},
++    {"OUT", 160}, {"P", 19}, {"PAGEDOWN", 78}, {"PAGEUP", 75}, {"PASTE", 125}, {"PAUSE", 72},
++    {"PERIOD", 55}, {"POWER", 102}, {"PRINTSCREEN", 70}, {"PRIOR", 157}, {"Q", 20}, {"R", 21},
++    {"RALT", 230}, {"RCTRL", 228}, {"RETURN", 40}, {"RETURN2", 158}, {"RGUI", 231}, {"RIGHT", 79},
++    {"RIGHTBRACKET", 48}, {"RSHIFT", 229}, {"S", 22}, {"SCROLLLOCK", 71}, {"SELECT", 119},
++    {"SEMICOLON", 51}, {"SEPARATOR", 159}, {"SLASH", 56}, {"SLEEP", 282}, {"SPACE", 44},
++    {"STOP", 120}, {"SYSREQ", 154}, {"T", 23}, {"TAB", 43}, {"THOUSANDSSEPARATOR", 178}, {"U", 24},
++    {"UNDO", 122}, {"UP", 82}, {"V", 25}, {"VOLUMEDOWN", 129}, {"VOLUMEUP", 128}, {"W", 26},
++    {"WWW", 264}, {"X", 27}, {"Y", 28}, {"Z", 29}, {"INTERNATIONAL1", 135}, {"INTERNATIONAL2", 136},
++    {"INTERNATIONAL3", 137}, {"INTERNATIONAL4", 138}, {"INTERNATIONAL5", 139},
++    {"INTERNATIONAL6", 140}, {"INTERNATIONAL7", 141}, {"INTERNATIONAL8", 142},
++    {"INTERNATIONAL9", 143}, {"LANG1", 144}, {"LANG2", 145}, {"LANG3", 146}, {"LANG4", 147},
++    {"LANG5", 148}, {"LANG6", 149}, {"LANG7", 150}, {"LANG8", 151}, {"LANG9", 152},
++    {"NONUSBACKSLASH", 100}, {"NONUSHASH", 50},
++};
++
++struct get_key_arg : boost::asio::coroutine {
++    typedef decl_slots<VALUE, int32_t, wasm_ptr_t> slots;
++
++    int32_t operator()(VALUE arg) {
++        BOOST_ASIO_CORO_REENTER (this) {
++            SANDBOX_SLOT(1) = 0;
++            SANDBOX_AWAIT_S(0, rb_obj_is_kind_of, arg, sb()->rb_cInteger());
++            if (SANDBOX_VALUE_TO_BOOL(SANDBOX_SLOT(0))) {
++                SANDBOX_AWAIT_S(1, rb_num2int, arg);
++                SANDBOX_SLOT(1) |= KEY_ARG_VKEY;
++            } else {
++                SANDBOX_AWAIT_S(0, rb_obj_is_kind_of, arg, sb()->rb_cSymbol());
++                if (SANDBOX_VALUE_TO_BOOL(SANDBOX_SLOT(0))) {
++                    SANDBOX_AWAIT_S(0, rb_sym2str, arg);
++                    SANDBOX_AWAIT_S(2, rb_string_value_cstr, &SANDBOX_SLOT(0));
++                    {
++                        auto it = keyArgScancodes.find(std::string((const char *)sb()->str(SANDBOX_SLOT(2))));
++                        SANDBOX_SLOT(1) = it == keyArgScancodes.end() ? 0 : it->second;
++                    }
++                }
++            }
++        }
++
++        return SANDBOX_SLOT(1);
++    }
++};
++
+ static VALUE delta(VALUE self) {
+     struct coro : boost::asio::coroutine {
+         typedef decl_slots<double, VALUE> slots;
+@@ -223,8 +304,8 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
+-                SANDBOX_AWAIT_S(0, get_button_arg, code);
+-                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isPressedEx(SANDBOX_SLOT(0), false));
++                SANDBOX_AWAIT_S(0, get_key_arg, code);
++                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isPressedEx(SANDBOX_SLOT(0) & ~KEY_ARG_VKEY, (SANDBOX_SLOT(0) & KEY_ARG_VKEY) != 0));
+             }
+ 
+             return SANDBOX_UNDEF;
+@@ -240,8 +321,8 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
+-                SANDBOX_AWAIT_S(0, get_button_arg, code);
+-                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isTriggeredEx(SANDBOX_SLOT(0), false));
++                SANDBOX_AWAIT_S(0, get_key_arg, code);
++                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isTriggeredEx(SANDBOX_SLOT(0) & ~KEY_ARG_VKEY, (SANDBOX_SLOT(0) & KEY_ARG_VKEY) != 0));
+             }
+ 
+             return SANDBOX_UNDEF;
+@@ -257,8 +338,8 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
+-                SANDBOX_AWAIT_S(0, get_button_arg, code);
+-                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isRepeatedEx(SANDBOX_SLOT(0), false));
++                SANDBOX_AWAIT_S(0, get_key_arg, code);
++                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isRepeatedEx(SANDBOX_SLOT(0) & ~KEY_ARG_VKEY, (SANDBOX_SLOT(0) & KEY_ARG_VKEY) != 0));
+             }
+ 
+             return SANDBOX_UNDEF;
+@@ -274,8 +355,8 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
+-                SANDBOX_AWAIT_S(0, get_button_arg, code);
+-                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isReleasedEx(SANDBOX_SLOT(0), false));
++                SANDBOX_AWAIT_S(0, get_key_arg, code);
++                return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->isReleasedEx(SANDBOX_SLOT(0) & ~KEY_ARG_VKEY, (SANDBOX_SLOT(0) & KEY_ARG_VKEY) != 0));
+             }
+ 
+             return SANDBOX_UNDEF;
+@@ -309,8 +390,8 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
+-                SANDBOX_AWAIT_S(2, get_button_arg, code);
+-                SANDBOX_SLOT(0) = mkxp_retro::input->repeatTimeEx(SANDBOX_SLOT(2), false);
++                SANDBOX_AWAIT_S(2, get_key_arg, code);
++                SANDBOX_SLOT(0) = mkxp_retro::input->repeatTimeEx(SANDBOX_SLOT(2) & ~KEY_ARG_VKEY, (SANDBOX_SLOT(2) & KEY_ARG_VKEY) != 0);
+                 SANDBOX_AWAIT_S(1, rb_float_new, SANDBOX_SLOT(0));
+             }
+ 
+@@ -575,7 +656,7 @@
+ }
+ 
+ static VALUE set_text_input(VALUE self, VALUE value) {
+-    mkxp_retro::input->setTextInputMode(value);
++    mkxp_retro::input->setTextInputMode(SANDBOX_VALUE_TO_BOOL(value));
+     return value;
+ }
+ 

@@ -1,0 +1,17 @@
+Register System.file_exist? in the sandbox binding. Desktop mkxp-z (binding-mri) uses
+that name, but binding-sandbox only defined file_exists?, so Reborn's Cache script raised
+NoMethodError.
+
+diff --git a/binding-sandbox/binding-sandbox.cpp b/binding-sandbox/binding-sandbox.cpp
+index 091d405..25d8ef5 100644
+--- a/binding-sandbox/binding-sandbox.cpp
++++ b/binding-sandbox/binding-sandbox.cpp
+@@ -849,6 +849,8 @@ void sandbox_binding_init::operator()() {
+         SANDBOX_AWAIT(rb_define_module_function, system_module, "mount", (VALUE (*)(ANYARGS))mount, -1);
+         SANDBOX_AWAIT(rb_define_module_function, system_module, "unmount", (VALUE (*)(ANYARGS))unmount, -1);
+         SANDBOX_AWAIT(rb_define_module_function, system_module, "file_exists?", (VALUE (*)(ANYARGS))file_exists, 1);
++        // Desktop mkxp-z (binding-mri) names this file_exist?; games such as Pokemon Reborn call that name.
++        SANDBOX_AWAIT(rb_define_module_function, system_module, "file_exist?", (VALUE (*)(ANYARGS))file_exists, 1);
+         SANDBOX_AWAIT(rb_define_module_function, system_module, "launch", (VALUE (*)(ANYARGS))launch, 2);
+ 
+         SANDBOX_AWAIT(rb_define_module_function, system_module, "default_font_family=", (VALUE (*)(ANYARGS))default_font_family, 1);

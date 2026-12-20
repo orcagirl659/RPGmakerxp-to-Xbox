@@ -1,0 +1,36 @@
+# UWP: WinMM, DirectSound and WASAPI backends are desktop-only, but mingw ships their headers, so the
+# build enabled them. Disable them when WINAPI_FAMILY isn't desktop. libretro builds use no backend anyway.
+
+--- a/meson.build	2026-12-19 18:26:04.967808385 -0600
++++ b/meson.build	2026-12-19 18:26:05.005208442 -0600
+@@ -253,17 +253,27 @@
+ cdata.set('HAVE_SDL2', sdl2_dep.found())
+ cdata.set('HAVE_SNDIO', sndio_dep.found())
+ cdata.set('HAVE_SOLARIS', solaris_dep.found())
+-cdata.set('HAVE_WINMM', mm_dep.found())
++# UWP: the WinMM, DirectSound and WASAPI backends use desktop-only APIs. mingw still ships their headers,
++# so detect a non-desktop WINAPI_FAMILY and leave them out (libretro builds use no backend anyway).
++win_desktop_api = host_machine.system() != 'windows' or cpp.compiles(
++  '''#include <winapifamily.h>
++#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
++#error not desktop
++#endif
++''',
++  name: 'Windows desktop API family',
++)
++cdata.set('HAVE_WINMM', mm_dep.found() and win_desktop_api)
+ cdata.set(
+   'HAVE_DSOUND',
+-  cpp.has_header(
++  win_desktop_api and cpp.has_header(
+     'dsound.h',
+     dependencies: mm_dep,
+   ),
+ )
+ cdata.set(
+   'HAVE_WASAPI',
+-  cpp.has_header(
++  win_desktop_api and cpp.has_header(
+     'wasapi.h',
+     dependencies: mm_dep,
+   ),

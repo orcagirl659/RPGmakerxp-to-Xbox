@@ -1,0 +1,52 @@
+Run several game frames per retro_run when the game frame rate is above the
+frontend rate (capped at 8), so Graphics.frame_rate > ~60 (Pokemon Reborn turbo)
+actually speeds the game up instead of being capped at the frontend refresh rate.
+Only catches up when Graphics.frame_rate exceeds the frontend rate (turbo), so slow
+rendering never gets extra frames (that would spiral).
+
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -27,6 +27,7 @@
+ #include <atomic>
+ #include <cctype>
+ #include <cstdarg>
++#include <algorithm>
+ #include <cstring>
+ #include <functional>
+ #include <string>
+@@ -1544,7 +1545,21 @@
+ 
+     bool should_render = mkxp_retro::sandbox.has_value() && (frame_count == 0 || frame_time_remainder >= (uint64_t)frame_time_callback.reference);
+ 
++    // When the game's frame rate is above the frontend's (e.g. Pokemon Reborn's turbo
++    // sets Graphics.frame_rate to 80-200), run several game frames per retro_run so the
++    // game really speeds up instead of being capped at the frontend rate.
++    unsigned int frames_due = 1;
+     if (should_render) {
++        // Only catch up when the game asks for more frames than the frontend shows
++        // (turbo); a game that is merely slow to render must not get extra frames,
++        // or each retro_run gets slower still.
++        const unsigned int max_frames = mkxp_retro::sandbox.has_value()
++            ? (unsigned int)std::max(1, std::min((int)std::ceil((double)shState->graphics().getFrameRate() / av_info.timing.fps), 8))
++            : 1;
++        frames_due = frame_count == 0 ? 1 : (unsigned int)std::min<uint64_t>(frame_time_remainder / (uint64_t)frame_time_callback.reference, max_frames);
++        if (frames_due == 0) {
++            frames_due = 1;
++        }
+         frame_time_remainder %= (uint64_t)frame_time_callback.reference;
+     }
+ 
+@@ -1615,6 +1630,13 @@
+         if (texture_sync_is_eager) {
+             Bitmap::syncDiffs();
+         }
++        for (unsigned int extra = 1; extra < frames_due && !result.has_value() && mkxp_retro::sandbox->get_movie_from_main_thread() == nullptr; ++extra) {
++            ++frame_count;
++            result = sb().run<struct main>();
++            if (texture_sync_is_eager) {
++                Bitmap::syncDiffs();
++            }
++        }
+         if (result.has_value()) {
+             if (*result) {
+                 LOG_PRINT(RETRO_LOG_INFO, "Game exited; terminating\n");

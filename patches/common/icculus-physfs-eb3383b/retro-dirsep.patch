@@ -1,0 +1,24 @@
+# libretro builds (MKXPZ_RETRO) set PhysFS's base and user dirs to "/", but PHYSFS_init asserts they end in the
+# platform separator, which is '\\' on Windows: the core aborts with an assertion dialog on load. Use the
+# platform separator. The dirs are placeholders; mkxp-z mounts the game folder itself.
+
+--- a/src/physfs.c	2026-12-19 19:40:24.546451670 -0600
++++ b/src/physfs.c	2026-12-19 19:40:24.564099845 -0600
+@@ -1110,7 +1110,7 @@
+         PHYSFS_setErrorCode(PHYSFS_ERR_OUT_OF_MEMORY);
+         return NULL;
+     }
+-    strcpy(buffer, "/");
++    buffer[0] = __PHYSFS_platformDirSeparator; buffer[1] = '\0'; /* PHYSFS_init asserts it ends in the platform separator */
+     return buffer;
+ #else
+     const char dirsep = __PHYSFS_platformDirSeparator;
+@@ -1245,7 +1245,7 @@
+         PHYSFS_setErrorCode(PHYSFS_ERR_OUT_OF_MEMORY);
+         return 0;
+     }
+-    strcpy(userDir, "/");
++    userDir[0] = __PHYSFS_platformDirSeparator; userDir[1] = '\0';
+ #else
+     userDir = __PHYSFS_platformCalcUserDir();
+ #endif /* MKXPZ_RETRO */
