@@ -1,76 +1,106 @@
-# RPG Maker XP → Xbox Series X|S
+# RPG Maker games on Xbox
 
-Play RPG Maker XP games (first target: **Pokémon Reborn**) natively on Xbox Series X|S in **Dev Mode**.
+Play RPG Maker XP, VX and VX Ace games on an Xbox Series X|S in Developer Mode, with a controller.
 
-## Approach
+This project builds [mkxp-z](https://github.com/mkxp-z/mkxp-z), an open-source player for RPG Maker games, as a
+core for RetroArch, and fixes what stopped games from running or playing well on the Xbox. It includes a Windows
+tool that copies a game to the console.
 
-We don't emulate Windows. We use **mkxp-z**, the open-source RGSS runtime that Pokémon Essentials
-games (including Reborn's `Game-z.exe`) already ship with, built as a **libretro core** and run
-inside **RetroArch's UWP build** on the Xbox.
+> **Status: early.** Games run on a real Xbox Series X, but there is no ready-to-install release yet.
+> Instructions for players will come with the first release. Until then this repository is for people who want
+> to build and test it.
 
-- mkxp-z [PR #255](https://github.com/mkxp-z/mkxp-z/pull/255) adds the libretro core. In it,
-  Ruby runs as WebAssembly that wasm2c translates to portable C, so Ruby needs no OS-specific port.
-- RetroArch for UWP already handles the Xbox shell, controller input, audio, and OpenGL ES through
-  ANGLE (Direct3D 11). The core needs OpenGL ES 2.0 or newer.
+## What works
 
-## Pipeline
-
-| Stage | What | Where |
+| Game | Engine | Result |
 |---|---|---|
-| 1. Sandbox | Ruby + bindings → WASM → C (platform-independent) | Linux, `scripts/build-sandbox.sh` (podman) |
-| 2. Core | Build `mkxp-z_libretro.dll` for **UWP x64** (and desktop win64 as a baseline) | Linux, `scripts/build-core.sh` (podman, llvm-mingw) |
-| 3. Package | Add the core to RetroArch's UWP package, then sign it | Windows 11 VM (Windows SDK) |
-| 4. Deploy | Install the package on the Xbox through Dev Mode's Device Portal | Any browser on the LAN |
+| Pokémon Reborn | XP | Plays on Xbox: saves, controller, 2x zoom, fast-forward, online trading |
+| Pokémon Insurgence | XP | Plays on Xbox. The 3D map add-on (H-Mode7) is off, so those maps are flat |
+| The Witch's House | VX | Reaches gameplay with music (tested on PC only so far) |
+| Ao Oni | XP | Reaches gameplay; needs the RPG Maker XP RTP (tested on PC only so far) |
 
-## Milestones
+More games are being tested. If you try one, please open an issue with the game's name and what happened.
 
-- [x] M1: Stage 1 sandbox builds locally
-- [ ] M2: Desktop win64 core (upstream target) runs Reborn in desktop RetroArch on the VM (baseline)
-- [ ] M3: UWP x64 core builds and loads in RetroArch UWP (ANGLE) on the VM
-- [ ] M4: Same package runs on the Xbox in Dev Mode and boots Reborn to its title screen
-- [ ] M5: Playable: saves persist, controller mapping right, performance acceptable
-- [ ] M6: Community release: an installable package plus docs (users supply their own game files)
+**Which games can work:** games made with RPG Maker **XP**, **VX** or **VX Ace**. To check, look in the game's
+`Data` folder: `.rxdata` files mean XP, `.rvdata` VX, `.rvdata2` VX Ace. Games with `RPG_RT.exe` (RPG Maker
+2000/2003), a `www` folder (MV/MZ), or made with other engines like Wolf RPG Editor won't work.
 
-## Known risks
+**Known limits:**
+- Games that need their own Windows DLL files may lose that feature or not run. Common Windows functions
+  (settings files, key checks, window size) are handled.
+- Name entry needs a USB keyboard unless the game has an on-screen letter grid. Many Pokémon fan games do.
+- Very script-heavy games may run slower than on a PC.
 
-- UWP apps can only load DLLs that ship inside their package, so the core must be bundled into RetroArch's package.
-- On Xbox, a DLL built with mingw must import only APIs that UWP allows, or it won't load.
-- Dev Mode apps need "Game" mode set in Dev Home, otherwise memory is capped low.
-- Reborn depends on some Windows APIs (Win32API calls). mkxp-z stubs most of them, but each gap needs checking.
+## Controls
 
-## Distribution
+The bottom button confirms and the right button cancels, as in most Xbox games:
 
-We ship the player only. Users copy their own legally obtained game files to the console.
-Contact the Reborn team before any public release.
+| Xbox | Game button | Usually |
+|---|---|---|
+| A | C | Confirm / talk |
+| B | B | Cancel / menu |
+| Y | A | Varies by game (often run) |
+| X | X | Varies by game |
+| LB / RB | L / R | Page up / down |
+| LT / RT | Ctrl / Shift | Varies by game |
+| Start | Alt | |
+| Left / right stick click | Y / Z | |
 
-## Usage
+Games that read the controller themselves (such as Pokémon Insurgence) use their own layout. You can remap
+everything in RetroArch's Quick Menu → Controls, and switch the whole layout to Nintendo-style or Pokémon Reborn's
+under Quick Menu → Core Options.
+
+## Your games
+
+This project doesn't include any games, the RPG Maker RTP or fonts. Use your own copies of games you're allowed to
+play: the free and paid games their creators publish.
+
+## For developers
+
+Builds run on Linux in podman containers; packaging runs on Windows with the Windows SDK.
 
 ```bash
-./scripts/fetch-upstream.sh   # pin mkxp-z (PR #255) into upstream/
-./scripts/build-sandbox.sh    # stage 1 -> build/sandbox-out/
-./scripts/build-core.sh uwp   # stage 2 -> out/core-uwp/mkxp-z_libretro.dll (checks UWP-allowed imports)
-./scripts/build-core.sh win64 # stage 2 desktop baseline -> out/core-win64/
-./scripts/build-core.sh linux # native core for the headless tests -> out/core-linux/
+./scripts/fetch-upstream.sh      # mkxp-z (PR #255, the libretro core) at the pinned commit -> upstream/
+./scripts/build-sandbox.sh       # Ruby -> WebAssembly -> C, platform-independent -> build/sandbox-out/
+./scripts/build-core.sh uwp      # Xbox core -> out/core-uwp/mkxp-z_libretro.dll (checks UWP-allowed imports)
+./scripts/build-core.sh win64    # desktop Windows core -> out/core-win64/
+./scripts/build-core.sh linux    # native core for the headless tests -> out/core-linux/
 ./scripts/make-release.sh 0.1.0  # core zip + complete source archive (GPL) -> out/release/0.1.0/
 ```
 
-Installing a game on the Xbox from Windows: drag the game folder onto `scripts/xbox/install-game.bat` (or run
-`install-game.ps1`). It sends the game, the RTP it needs and the core's .info file through Device Portal.
-Release zips include it.
+- **Patches:** `patches/common/<library>/` apply to every build, and `patches/uwp/` only to the Xbox build.
+  [docs/upstream/patch-guide.md](docs/upstream/patch-guide.md) explains each one in plain English.
+- **Getting the core onto the Xbox:** RetroArch on Xbox only loads cores packaged inside its app.
+  `scripts/xbox/repack-retroarch.ps1` adds the core to RetroArch's UWP `.appx` and signs it; install the result
+  through Device Portal.
+- **Installing a game:** drag the game folder onto `scripts/xbox/install-game.bat` on Windows. It sends the
+  game, the RTP the game needs and the core's `.info` file through Device Portal. To replace changed files, run
+  `install-game.ps1 -Game <folder> -Update <file>`. From Linux, use `scripts/xbox/upload-game.sh`.
+- **Testing without a console:**
+  ```bash
+  ./scripts/test-game.sh <game dir> <out dir> [frames]   # one game, headless: log.txt + screenshots
+  ./scripts/test-batch.sh <games dir> <out dir> [frames] # every game in a folder -> summary.md
+  ./scripts/test/make-compat-game.sh                     # self-test game -> build/test/compat-game
+  ```
+  The runner loads the core in a small libretro frontend (`scripts/test/headless-frontend.c`) with software
+  OpenGL, scripts button presses and saves screenshots.
 
-Upstreaming: `docs/upstream/patch-guide.md` explains every patch and where it belongs; `docs/upstream/first-message.md`
-is the draft first message to mkxp-z.
+How it runs on the Xbox: RetroArch's UWP build gives the core an OpenGL 4.6 context (Mesa on Direct3D 12). The
+game's Ruby scripts run in mkxp-z's sandbox, where Ruby is compiled to WebAssembly and then to C, so it needs no
+Xbox-specific port. The core is built with llvm-mingw's UWP toolchain, and the build fails if the DLL imports any
+Windows function that UWP apps aren't allowed to use.
 
-Testing without a console (needs the linux core):
+## Contributing upstream
 
-```bash
-./scripts/test-game.sh <game dir> <out dir> [frames]  # one game, headless: log.txt + screenshots
-./scripts/test-batch.sh <games dir> <out dir> [frames] # every game under a folder -> summary.md
-./scripts/test/make-compat-game.sh                    # self-test game -> build/test/compat-game
-```
+The goal is to get these fixes into mkxp-z and the core into RetroArch's official Xbox builds, so no repackaging
+is needed. [docs/upstream/](docs/upstream/) tracks that.
 
-Stage 2 uses llvm-mingw's `x86_64-w64-mingw32uwp-*` wrappers (WINAPI_FAMILY_APP, windowsapp, ucrtapp), so most
-APIs that UWP forbids fail at compile time. The core links its C++ runtime statically, and after a UWP build
-`scripts/container/check-imports.sh` fails if the DLL imports anything outside `api-ms-win-*` and `vcruntime140_app`.
+## How this was made
 
-Licensing: mkxp-z is GPLv2+, so anything we distribute that includes it is GPL too.
+Most of the code and patches were written with help from an AI coding assistant (Claude), and every change was
+tested on a real Xbox Series X or with the headless test runner above.
+
+## License
+
+mkxp-z is GPLv2 or later, and so is everything here that is built into the core. Each release includes the
+complete source.
