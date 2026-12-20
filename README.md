@@ -18,7 +18,7 @@ inside **RetroArch's UWP build** on the Xbox.
 | Stage | What | Where |
 |---|---|---|
 | 1. Sandbox | Ruby + bindings → WASM → C (platform-independent) | Linux, `scripts/build-sandbox.sh` (podman) |
-| 2. Core | Build `mkxp-z_libretro.dll` for **UWP x64** | Linux cross-compile (llvm-mingw, UWP mode), to be added |
+| 2. Core | Build `mkxp-z_libretro.dll` for **UWP x64** (and desktop win64 as a baseline) | Linux, `scripts/build-core.sh` (podman, llvm-mingw) |
 | 3. Package | Add the core to RetroArch's UWP package, then sign it | Windows 11 VM (Windows SDK) |
 | 4. Deploy | Install the package on the Xbox through Dev Mode's Device Portal | Any browser on the LAN |
 
@@ -47,7 +47,13 @@ Contact the Reborn team before any public release.
 
 ```bash
 ./scripts/fetch-upstream.sh   # pin mkxp-z (PR #255) into upstream/
-./scripts/build-sandbox.sh    # stage 1
+./scripts/build-sandbox.sh    # stage 1 -> build/sandbox-out/
+./scripts/build-core.sh uwp   # stage 2 -> out/core-uwp/mkxp-z_libretro.dll (checks UWP-allowed imports)
+./scripts/build-core.sh win64 # stage 2 desktop baseline -> out/core-win64/
 ```
+
+Stage 2 uses llvm-mingw's `x86_64-w64-mingw32uwp-*` wrappers (WINAPI_FAMILY_APP, windowsapp, ucrtapp), so most
+APIs that UWP forbids fail at compile time. The core links its C++ runtime statically, and after a UWP build
+`scripts/container/check-imports.sh` fails if the DLL imports anything outside `api-ms-win-*` and `vcruntime140_app`.
 
 Licensing: mkxp-z is GPLv2+, so anything we distribute that includes it is GPL too.

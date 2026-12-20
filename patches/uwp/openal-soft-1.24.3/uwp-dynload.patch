@@ -1,0 +1,17 @@
+# UWP: LoadLibraryW is desktop-only; packaged apps load DLLs with LoadPackagedLibrary.
+
+--- a/common/dynload.cpp	2026-12-19 18:15:32.587730977 -0600
++++ b/common/dynload.cpp	2026-12-19 18:15:52.814809191 -0600
+@@ -12,7 +12,12 @@
+ void *LoadLib(const char *name)
+ {
+     std::wstring wname{utf8_to_wstr(name)};
++#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP) && !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
++    /* UWP apps may only load DLLs from their own package. */
++    return LoadPackagedLibrary(wname.c_str(), 0);
++#else
+     return LoadLibraryW(wname.c_str());
++#endif
+ }
+ void CloseLib(void *handle)
+ { FreeLibrary(static_cast<HMODULE>(handle)); }

@@ -1,0 +1,62 @@
+# UWP via mingw: PhysFS only detects WinRT under MSVC, and its WinRT helpers are C++/CX.
+# Detect UWP from WINAPI_FAMILY under mingw and implement the base/pref dir helpers with UWP-allowed Win32 calls.
+
+--- a/src/physfs_platforms.h	2026-12-19 18:15:32.585597521 -0600
++++ b/src/physfs_platforms.h	2026-12-19 18:15:52.812635646 -0600
+@@ -26,6 +26,13 @@
+ #    define PHYSFS_NO_CDROM_SUPPORT 1
+ #    define PHYSFS_PLATFORM_WINRT 1
+ #  endif
++#elif defined(__MINGW32__) && defined(WINAPI_FAMILY)  /* mingw targeting UWP, e.g. llvm-mingw's *-mingw32uwp */
++#  include <winapifamily.h>
++#  define PHYSFS_PLATFORM_WINDOWS 1
++#  if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP) && !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
++#    define PHYSFS_NO_CDROM_SUPPORT 1
++#    define PHYSFS_PLATFORM_WINRT 1
++#  endif
+ #elif (((defined _WIN32) || (defined _WIN64)) && (!defined __CYGWIN__))
+ #  define PHYSFS_PLATFORM_WINDOWS 1
+ #elif defined(__OS2__) || defined(OS2)
+--- a/src/physfs_platform_windows.c	2026-12-19 18:15:32.585672042 -0600
++++ b/src/physfs_platform_windows.c	2026-12-19 18:15:52.812723856 -0600
+@@ -1021,6 +1021,40 @@
+     return 1;
+ } /* __PHYSFS_platformStat */
+ 
++#if defined(PHYSFS_PLATFORM_WINRT) && defined(__MINGW32__)
++/* mingw can't compile physfs_platform_winrt.cpp (C++/CX), so use plain Win32 calls that UWP allows.
++   Base dir: the folder of the host executable, i.e. the package's install folder.
++   User/pref dir: the app's own temp folder (mkxp-z doesn't use it, but PHYSFS_init needs one). */
++static WCHAR winrtBaseDir[MAX_PATH];
++static WCHAR winrtPrefDir[MAX_PATH];
++
++static const WCHAR *winrtStripSep(WCHAR *buf, DWORD len)
++{
++    if (len == 0 || len >= MAX_PATH)
++        return NULL;
++    while (len > 0 && (buf[len - 1] == L'\\' || buf[len - 1] == L'/'))
++        buf[--len] = L'\0';
++    return buf;
++} /* winrtStripSep */
++
++const void *__PHYSFS_winrtCalcBaseDir(void)
++{
++    DWORD len = GetModuleFileNameW(NULL, winrtBaseDir, MAX_PATH);
++    WCHAR *sep;
++    if (len == 0 || len >= MAX_PATH)
++        return NULL;
++    sep = wcsrchr(winrtBaseDir, L'\\');
++    if (sep)
++        *sep = L'\0';
++    return winrtBaseDir;
++} /* __PHYSFS_winrtCalcBaseDir */
++
++const void *__PHYSFS_winrtCalcPrefDir(void)
++{
++    return winrtStripSep(winrtPrefDir, GetTempPathW(MAX_PATH, winrtPrefDir));
++} /* __PHYSFS_winrtCalcPrefDir */
++#endif
++
+ #endif  /* PHYSFS_PLATFORM_WINDOWS */
+ 
+ /* end of physfs_platform_windows.c ... */
