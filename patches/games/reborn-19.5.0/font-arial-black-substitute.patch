@@ -1,0 +1,10 @@
+--- a/mkxp.json
++++ b/mkxp.json
+@@ -16,6 +16,7 @@
+     "e": "Turbo",
+     "f": "Mute / Unmute",
+   },
++  "fontSub": ["Arial Black>Noto Sans"],
+   "inputRepeatStart": 0.3,
+   "inputRepeatDelay": 0.05,
+ }

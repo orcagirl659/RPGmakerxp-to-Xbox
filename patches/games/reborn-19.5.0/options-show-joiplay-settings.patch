@@ -1,0 +1,56 @@
+--- a/Scripts/Options.rb
++++ b/Scripts/Options.rb
+@@ -299,19 +299,20 @@
+ 
+   def initOptions
+     optionList = []
+-    if $joiplay
+-      optionList.push EnumOption.new(
+-        _INTL("Use Keyboard"), [_INTL("On"), _INTL("Off")],
+-        proc { $Settings.keyboard },
+-        proc { |value| $Settings.keyboard = value }
+-      )
+-      optionList.push EnumOption.new(
+-        _INTL("Performance Mode"), [_INTL("On"), _INTL("Off")],
+-        proc { $Settings.performanceMode },
+-        proc { |value| $Settings.performanceMode = value }, 
+-        "Disables animated tiles and day/night tint to prevent lag. Requires a reload to take effect."
+-      )
+-    end
++    # Xbox port: offer the controller letter grid everywhere, not only on JoiPlay.
++    optionList.push EnumOption.new(
++      _INTL("Use Keyboard"), [_INTL("On"), _INTL("Off")],
++      proc { $Settings.keyboard },
++      proc { |value| $Settings.keyboard = value }
++    )
++    # Xbox port: Performance Mode everywhere. Outside JoiPlay it only drops the day/night tint.
++    optionList.push EnumOption.new(
++      _INTL("Performance Mode"), [_INTL("On"), _INTL("Off")],
++      proc { $Settings.performanceMode },
++      proc { |value| $Settings.performanceMode = value }, 
++      $joiplay ? "Disables animated tiles and day/night tint to prevent lag. Requires a reload to take effect." :
++        "Disables the day/night tint to prevent lag."
++    )
+     optionList.push EnumOption.new(
+       _INTL("Autorunning"), [_INTL("On"), _INTL("Off")],
+       proc { $Settings.autorunning },
+--- a/Scripts/Time.rb
++++ b/Scripts/Time.rb
+@@ -348,7 +348,7 @@
+   # Gets a Tone object representing a suggested shading
+   # tone for the current time of day.
+   def self.getTone()
+-    return Tone.new(0, 0, 0) if !ENABLESHADING || ($joiplay && $Settings.performanceMode == 0)
++    return Tone.new(0, 0, 0) if !ENABLESHADING || $Settings.performanceMode == 0
+ 
+     if !@cachedTone
+       @cachedTone = Tone.new(0, 0, 0)
+@@ -398,7 +398,7 @@
+   if !$scene.is_a?(Scene_Map)
+     return
+   else
+-    if ENABLESHADING && outdoor && (!$joiplay || $Settings.performanceMode == 1)
++    if ENABLESHADING && outdoor && $Settings.performanceMode == 1
+       tone = PBDayNight.getTone()
+       object.tone.set(tone.red, tone.green, tone.blue, tone.gray)
+     else

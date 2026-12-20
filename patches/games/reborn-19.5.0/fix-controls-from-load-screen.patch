@@ -1,0 +1,11 @@
+--- a/Scripts/Controls.rb
++++ b/Scripts/Controls.rb
+@@ -36,7 +36,7 @@
+       texts.push ["W / PgDn:   Next Page, Foe Inspect", x, y + lineHeight * (i += 1), 0, baseColor, shadowColor]
+       texts.push ["Ctrl + Q / W:   Skip 10 pages up or down", x, y + lineHeight * (i += 1), 0, baseColor, shadowColor]
+       texts.push ["Home / End:   Jump to the first or last item", x, y + lineHeight * (i += 1), 0, baseColor, shadowColor]
+-      if $game_switches[:Blindstep]
++      if $game_switches && $game_switches[:Blindstep]
+         texts.push ["Tab / M:   Toggle Turbo Mode", x, y + lineHeight * (i += 1), 0, baseColor, shadowColor]
+       else
+         texts.push ["Tab / Alt / M:   Toggle Turbo Mode", x, y + lineHeight * (i += 1), 0, baseColor, shadowColor]

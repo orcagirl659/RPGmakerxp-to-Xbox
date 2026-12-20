@@ -1,0 +1,12 @@
+--- a/Scripts/Scene_Map.rb
++++ b/Scripts/Scene_Map.rb
+@@ -177,7 +177,8 @@
+       # quicksave during cutscenes. The problem is people are abusing it for shiny-hunting legendaries in Reborn so
+       # we'll need to make the wild legendaries interactable separately instead of wild battle right after anomaly.
+       # Quicksave mainly tends to breaka save file if you use it while moving so let's at least prevent that.
+-      if $game_switches[:Disable_Quicksave] == false && !$game_player.move_route_forcing
++      # Xbox port: no quicksave before the player exists (intro), it crashes in saveNew.
++      if $Trainer && $game_switches[:Disable_Quicksave] == false && !$game_player.move_route_forcing
+         $game_switches[:Mid_quicksave] = true
+         $game_switches[:Stop_Icycle_Falling] = true
+         for event in $game_map.events.values
