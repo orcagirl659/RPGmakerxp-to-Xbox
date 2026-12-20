@@ -1,0 +1,59 @@
+Controller analog axes for the libretro core: getControllerAxisValue was a TODO that
+always returned 0. Read port-1 sticks and triggers from RETRO_DEVICE_ANALOG (digital
+L2/R2 fallback), and return Input::Controller.axes_* as floats in -1..1 / 0..1 like
+desktop mkxp-z. Pokemon Reborn uses axes_trigger[0] (L2 held) for analog turbo.
+
+--- a/src/input/input-retro.cpp
++++ b/src/input/input-retro.cpp
+@@ -19,6 +19,7 @@
+  ** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <algorithm>
+ #include <cstring>
+ #include "input.h"
+ #include "core.h"
+@@ -1580,7 +1581,28 @@
+ 
+ short Input::getControllerAxisValue(SDL_GameControllerAxis axis)
+ {
+-    return 0; // TODO
++    // Port 1 analog state in SDL ranges: sticks -32768..32767, triggers 0..32767.
++    switch (axis) {
++        case SDL_CONTROLLER_AXIS_LEFTX:
++            return mkxp_retro::input_state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
++        case SDL_CONTROLLER_AXIS_LEFTY:
++            return mkxp_retro::input_state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
++        case SDL_CONTROLLER_AXIS_RIGHTX:
++            return mkxp_retro::input_state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
++        case SDL_CONTROLLER_AXIS_RIGHTY:
++            return mkxp_retro::input_state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
++        case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
++        case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: {
++            const unsigned int id = axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? RETRO_DEVICE_ID_JOYPAD_L2 : RETRO_DEVICE_ID_JOYPAD_R2;
++            int value = mkxp_retro::input_state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
++            // Frontends without analog trigger support report 0; fall back to the digital state.
++            if (value == 0 && mkxp_retro::input_state(0, RETRO_DEVICE_JOYPAD, 0, id))
++                value = 32767;
++            return (short)std::max(0, std::min(value, 32767));
++        }
++        default:
++            return 0;
++    }
+ }
+ 
+ int Input::dir4Value()
+--- a/binding-sandbox/input-binding.cpp
++++ b/binding-sandbox/input-binding.cpp
+@@ -491,9 +491,9 @@
+             VALUE operator()(VALUE self) { \
+                 BOOST_ASIO_CORO_REENTER (this) { \
+                     SANDBOX_AWAIT_S(0, rb_ary_new_capa, 2); \
+-                    SANDBOX_AWAIT_S(1, rb_ll2inum, mkxp_retro::input->getControllerAxisValue(SDL_CONTROLLER_AXIS_##enum1)); \
++                    SANDBOX_AWAIT_S(1, rb_float_new, mkxp_retro::input->getControllerAxisValue(SDL_CONTROLLER_AXIS_##enum1) / 32767.0); \
+                     SANDBOX_AWAIT(rb_ary_push, SANDBOX_SLOT(0), SANDBOX_SLOT(1)); \
+-                    SANDBOX_AWAIT_S(1, rb_ll2inum, mkxp_retro::input->getControllerAxisValue(SDL_CONTROLLER_AXIS_##enum2)); \
++                    SANDBOX_AWAIT_S(1, rb_float_new, mkxp_retro::input->getControllerAxisValue(SDL_CONTROLLER_AXIS_##enum2) / 32767.0); \
+                     SANDBOX_AWAIT(rb_ary_push, SANDBOX_SLOT(0), SANDBOX_SLOT(1)); \
+                 } \
+                 return SANDBOX_SLOT(0); \

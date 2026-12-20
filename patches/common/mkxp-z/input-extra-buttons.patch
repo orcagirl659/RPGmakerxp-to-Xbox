@@ -1,12 +1,12 @@
 Add Input::D, Input::E and Input::F (button codes 30-32).
-
 Pokemon Reborn ships a mkxp-z fork with three extra virtual buttons (bindingNames
 d/e/f in its mkxp.json): D = hold to run, E = toggle turbo, F = mute. Its System
 script reads Input::E every frame, so without these constants the game dies with
 NameError at the title screen.
-
 Defaults: E (turbo) on RetroPad Select (the Xbox View button, otherwise unused);
-D and F unbound. All three get core options so they can be remapped in RetroArch.
+All three get core options so they can be remapped in RetroArch.
+Also sets the default RetroPad map to Pokemon Reborn's documented positional layout
+(bottom=C, right=B, left=Y, top=X, R2=D run+Ctrl, Start=A, Select=E, L3=F, R3=Z).
 
 diff --git a/binding-sandbox/input-binding.cpp b/binding-sandbox/input-binding.cpp
 index 6b7f3e5..c62b5a0 100644
@@ -23,7 +23,7 @@ index 6b7f3e5..c62b5a0 100644
      {"MOUSEMIDDLE", Input::MouseMiddle},
      {"MOUSERIGHT", Input::MouseRight},
 diff --git a/src/core-options.h b/src/core-options.h
-index 9e341b5..864fea2 100644
+index 9e341b5..fe2fc63 100644
 --- a/src/core-options.h
 +++ b/src/core-options.h
 @@ -94,6 +94,9 @@ static const struct retro_core_option_v2_category core_option_categories[] = {
@@ -36,6 +36,69 @@ index 9e341b5..864fea2 100644
      {"button-38", "Same as Input::MOUSELEFT"}, \
      {"button-39", "Same as Input::MOUSEMIDDLE"}, \
      {"button-40", "Same as Input::MOUSERIGHT"}, \
+@@ -836,7 +839,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (A on Port 1)"},
++            {"default", "Default (B on Port 1)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
+@@ -851,7 +854,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (B on Port 1)"},
++            {"default", "Default (A on Port 1)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
+@@ -866,7 +869,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (X on Port 1)"},
++            {"default", "Default (Start on Port 1)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
+@@ -881,7 +884,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (Y on Port 1)"},
++            {"default", "Default (X on Port 1)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
+@@ -896,7 +899,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (L3 on Port 1)"},
++            {"default", "Default (Y on Port 1)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
+@@ -971,7 +974,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (L2 on Port 1)"},
++            {"default", "Default (R2 on Port 1)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
+@@ -986,7 +989,7 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
+         nullptr,
+         "button",
+         {
+-            {"default", "Default (Start on Port 1)"},
++            {"default", "Default (None)"},
+             {"none", "None"},
+             RETROPAD_OPTIONS
+             {nullptr, nullptr},
 @@ -1068,6 +1071,51 @@ static const struct retro_core_option_v2_definition core_option_definitions[] =
          },
          "default",
@@ -48,7 +111,7 @@ index 9e341b5..864fea2 100644
 +        nullptr,
 +        "button",
 +        {
-+            {"default", "Default (None)"},
++            {"default", "Default (R2 on Port 1)"},
 +            {"none", "None"},
 +            RETROPAD_OPTIONS
 +            {nullptr, nullptr},
@@ -78,7 +141,7 @@ index 9e341b5..864fea2 100644
 +        nullptr,
 +        "button",
 +        {
-+            {"default", "Default (None)"},
++            {"default", "Default (L3 on Port 1)"},
 +            {"none", "None"},
 +            RETROPAD_OPTIONS
 +            {nullptr, nullptr},
@@ -89,19 +152,55 @@ index 9e341b5..864fea2 100644
          "mkxp-z_button-38",
          "Input::MOUSELEFT Button Binding",
 diff --git a/src/input/input-retro.cpp b/src/input/input-retro.cpp
-index 14d2508..b80309f 100644
+index 14d2508..cefce92 100644
 --- a/src/input/input-retro.cpp
 +++ b/src/input/input-retro.cpp
-@@ -63,9 +63,9 @@ const struct mkxp_input_retro_binding mkxpDefaultButtonMapping[NUM_BUTTONCODES]
+@@ -33,6 +33,9 @@
+ #define BUTTONCODE_TO_DIRINDEX(button) ((button) / 2 - 1)
+ 
+ const struct mkxp_input_retro_binding mkxpDefaultButtonMapping[NUM_BUTTONCODES] = {
++    // Positional Xbox layout used by Pokemon Reborn (RetroPad B = bottom face button):
++    // bottom = C, right = B, left = Y (use item), top = X (mega), R2 = D run / Ctrl,
++    // Start = A (toggle run, hold for smart travel), Select = E turbo, L3 = F mute, R3 = Z.
+     {},
+     {},
+     /* Input::Down */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_DOWN},
+@@ -44,28 +47,28 @@ const struct mkxp_input_retro_binding mkxpDefaultButtonMapping[NUM_BUTTONCODES]
+     /* Input::Up */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_UP},
+     {},
+     {},
+-    /* Input::A */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_X},
+-    /* Input::B */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_B},
+-    /* Input::C */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_A},
+-    /* Input::X */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_Y},
+-    /* Input::Y */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_L3},
++    /* Input::A */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_START},
++    /* Input::B */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_A},
++    /* Input::C */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_B},
++    /* Input::X */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_X},
++    /* Input::Y */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_Y},
+     /* Input::Z */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_R3},
+     /* Input::L */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_L},
+     /* Input::R */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_R},
+     {},
+     {},
+     /* Input::Shift */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_R2},
+-    /* Input::Ctrl */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_L2},
+-    /* Input::Alt */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_START},
++    /* Input::Ctrl */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_R2},
++    /* Input::Alt */ {NONE},
+     {},
+     /* Input::F5 */ {NONE},
+     /* Input::F6 */ {NONE},
      /* Input::F7 */ {NONE},
      /* Input::F8 */ {NONE},
      /* Input::F9 */ {NONE},
 -    {},
 -    {},
 -    {},
-+    /* Input::D */ {NONE},
++    /* Input::D */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_R2},
 +    /* Input::E */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_SELECT},
-+    /* Input::F */ {NONE},
++    /* Input::F */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_L3},
      {},
      {},
      {},

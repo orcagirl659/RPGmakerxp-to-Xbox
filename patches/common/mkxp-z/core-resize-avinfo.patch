@@ -1,0 +1,26 @@
+request_resize: always use SET_SYSTEM_AV_INFO. SET_GEOMETRY cannot raise max_width/height,
+so Graphics.scale / resize_screen beyond the initial size (Pokemon Reborn x2 = 1024x768)
+left the frontend framebuffer at 640x480: zoomed, cropped picture.
+
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -277,12 +277,13 @@
+         }
+         av_info.geometry.max_width = av_info.geometry.base_width = width;
+         av_info.geometry.max_height = av_info.geometry.base_height = height;
+-        if ((float)width / (float)height != av_info.geometry.aspect_ratio) {
+-            av_info.geometry.aspect_ratio = (float)width / (float)height;
+-            environment(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av_info);
+-        } else if (!environment(RETRO_ENVIRONMENT_SET_GEOMETRY, &av_info.geometry)) {
+-            environment(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av_info);
+-        }
++        av_info.geometry.aspect_ratio = (float)width / (float)height;
++        // Always send the full AV info: SET_GEOMETRY cannot change max_width/max_height,
++        // so with hardware rendering the frontend keeps its old framebuffer size and the
++        // picture comes out zoomed/cropped (e.g. Graphics.scale = 2 -> 1024x768 while the
++        // framebuffer stays 640x480). Resizes are rare (startup, options), so the video
++        // reinit this causes is acceptable.
++        environment(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av_info);
+     }
+ 
+     void display_message(enum retro_log_level log_level, const char *msg) noexcept {
