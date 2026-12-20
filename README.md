@@ -50,6 +50,23 @@ Contact the Reborn team before any public release.
 ./scripts/build-sandbox.sh    # stage 1 -> build/sandbox-out/
 ./scripts/build-core.sh uwp   # stage 2 -> out/core-uwp/mkxp-z_libretro.dll (checks UWP-allowed imports)
 ./scripts/build-core.sh win64 # stage 2 desktop baseline -> out/core-win64/
+./scripts/build-core.sh linux # native core for the headless tests -> out/core-linux/
+./scripts/make-release.sh 0.1.0  # core zip + complete source archive (GPL) -> out/release/0.1.0/
+```
+
+Installing a game on the Xbox from Windows: drag the game folder onto `scripts/xbox/install-game.bat` (or run
+`install-game.ps1`). It sends the game, the RTP it needs and the core's .info file through Device Portal.
+Release zips include it.
+
+Upstreaming: `docs/upstream/patch-guide.md` explains every patch and where it belongs; `docs/upstream/first-message.md`
+is the draft first message to mkxp-z.
+
+Testing without a console (needs the linux core):
+
+```bash
+./scripts/test-game.sh <game dir> <out dir> [frames]  # one game, headless: log.txt + screenshots
+./scripts/test-batch.sh <games dir> <out dir> [frames] # every game under a folder -> summary.md
+./scripts/test/make-compat-game.sh                    # self-test game -> build/test/compat-game
 ```
 
 Stage 2 uses llvm-mingw's `x86_64-w64-mingw32uwp-*` wrappers (WINAPI_FAMILY_APP, windowsapp, ucrtapp), so most

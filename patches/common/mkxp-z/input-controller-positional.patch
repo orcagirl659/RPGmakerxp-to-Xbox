@@ -1,0 +1,63 @@
+Map Input::Controller face buttons by position. SDL names them by Xbox position (A =
+bottom, B = right, X = left, Y = top), the libretro RetroPad by SNES position (B =
+bottom, A = right, Y = left, X = top); the default table mapped them by name, so games
+reading Input::Controller (Pokemon Essentials ports such as Pokemon Insurgence) saw an
+Xbox controller's A as B and X as Y: A cancelled and B confirmed.
+
+--- a/src/core-options.h
++++ b/src/core-options.h
+@@ -5211,7 +5211,7 @@
+         nullptr,
+         "controller",
+         {
+-            {"default", "Default (A on Port 1)"},
++            {"default", "Default (B on Port 1)"},
+             {"none", "None"},
+             BUTTON_OPTIONS
+             RETROPAD_OPTIONS
+@@ -5227,7 +5227,7 @@
+         nullptr,
+         "controller",
+         {
+-            {"default", "Default (B on Port 1)"},
++            {"default", "Default (A on Port 1)"},
+             {"none", "None"},
+             BUTTON_OPTIONS
+             RETROPAD_OPTIONS
+@@ -5243,7 +5243,7 @@
+         nullptr,
+         "controller",
+         {
+-            {"default", "Default (X on Port 1)"},
++            {"default", "Default (Y on Port 1)"},
+             {"none", "None"},
+             BUTTON_OPTIONS
+             RETROPAD_OPTIONS
+@@ -5259,7 +5259,7 @@
+         nullptr,
+         "controller",
+         {
+-            {"default", "Default (Y on Port 1)"},
++            {"default", "Default (X on Port 1)"},
+             {"none", "None"},
+             BUTTON_OPTIONS
+             RETROPAD_OPTIONS
+--- a/src/input/input-retro.cpp
++++ b/src/input/input-retro.cpp
+@@ -446,10 +446,12 @@
+ struct mkxp_input_retro_binding mkxpScancodeMapping[NUM_SCANCODES];
+ 
+ const struct mkxp_input_retro_binding mkxpDefaultControllerMapping[NUM_CONTROLLER_BUTTONS] = {
+-    /* A */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_A},
+-    /* B */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_B},
+-    /* X */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_X},
+-    /* Y */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_Y},
++    // SDL names the face buttons by Xbox position (A = bottom, B = right, X = left, Y = top);
++    // the RetroPad by SNES position (B = bottom, A = right, Y = left, X = top). Map by position.
++    /* A */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_B},
++    /* B */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_A},
++    /* X */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_Y},
++    /* Y */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_X},
+     /* BACK */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_SELECT},
+     /* GUIDE */ {NONE},
+     /* START */ {JOYPAD, RETRO_DEVICE_ID_JOYPAD_START},

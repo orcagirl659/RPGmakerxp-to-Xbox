@@ -1,0 +1,54 @@
+New built-in preload script libretro_compat.rb, enabled by default: compatibility fixes
+for games under the libretro sandbox (no native libraries, no OS windows). Each fix
+detects the script feature it targets, so it is safe for every game.
+- H-Mode7 (mkxp-z port used by Pokemon Insurgence): the renderer is a native library
+  loaded through Win32API, so HM7 maps raised HM7::Error ("H-Mode7 library is not
+  available") right after the title screen. Game_System#hm7 now reports false while
+  the library is unavailable, and those maps render as normal flat maps.
+
+--- /dev/null
++++ b/scripts/preload/libretro_compat.rb
+@@ -0,0 +1,24 @@
++# libretro_compat.rb
++# Compatibility fixes for the libretro core, which runs games in a sandbox: no native
++# libraries, no OS windows. Each fix detects the script feature it targets, so this
++# script is safe to enable for every game (it is enabled by default in libretro builds).
++
++module MKXPZCompat
++  # H-Mode7 (the mkxp-z port used by Pokemon Insurgence) renders through a native library
++  # loaded with Win32API, which the sandbox cannot load, so HM7 maps raised HM7::Error.
++  # Report such maps as normal maps while the library is unavailable: they render flat.
++  def self.fix_hm7(klass)
++    return unless klass.method_defined?(:hm7)
++    klass.class_eval do
++      def hm7
++        return false unless @hm7
++        !defined?(::HM7) || !::HM7.respond_to?(:available?) || ::HM7.available?
++      end
++    end
++  end
++end
++
++# Class bodies are re-opened while game scripts load; reapply after each one ends.
++TracePoint.new(:end) do |tp|
++  MKXPZCompat.fix_hm7(tp.self) if tp.self.is_a?(Class) && tp.self.name == "Game_System"
++end.enable
+--- a/scripts/preload/meson.build
++++ b/scripts/preload/meson.build
+@@ -1,5 +1,6 @@
+ preload_scripts = files(
+     'kgl2_wrap.rb',
++    'libretro_compat.rb',
+     'mkxp_wrap.rb',
+     'ruby_classic_wrap.rb',
+     'win32_wrap.rb',
+--- a/src/core.cpp
++++ b/src/core.cpp
+@@ -690,6 +690,7 @@
+     return !is_postload
+         && (
+             std::strcmp(script_name, "kgl2_wrap.rb") == 0
++                || std::strcmp(script_name, "libretro_compat.rb") == 0
+                 || std::strcmp(script_name, "win32_wrap.rb") == 0
+         );
+ }

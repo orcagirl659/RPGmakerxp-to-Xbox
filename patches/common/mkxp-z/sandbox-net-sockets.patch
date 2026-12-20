@@ -2,6 +2,7 @@ Network sockets for the sandbox: the WASI Ruby has no socket extension, so add M
 native module of plain TCP client sockets on the host (netsocket.cpp: Winsock on Windows and
 Xbox, BSD sockets elsewhere), which the startup script in sandbox-ruby-startup.patch wraps as
 TCPSocket and IO.select. Enough for Reborn's online play (Online/Network.rb). No TLS.
+Windows builds link ws2_32 (MinGW ignores #pragma comment(lib)).
 
 --- a/binding-sandbox/binding-sandbox.cpp
 +++ b/binding-sandbox/binding-sandbox.cpp
@@ -23,7 +24,7 @@ TCPSocket and IO.select. Enough for Reborn's online play (Online/Network.rb). No
          SANDBOX_AWAIT(marshal_binding_init);
 --- a/binding-sandbox/meson.build
 +++ b/binding-sandbox/meson.build
-@@ -9,9 +9,11 @@
+@@ -9,9 +9,11 @@ binding_sandbox_sources = files(
      'graphics-binding.cpp',
      'input-binding.cpp',
      'module_rpg.cpp',
@@ -35,6 +36,16 @@ TCPSocket and IO.select. Enough for Reborn's online play (Online/Network.rb). No
      'sprite-binding.cpp',
      'table-binding.cpp',
      'tilemap-binding.cpp',
+@@ -59,3 +61,9 @@ global_sources += custom_target(
+         sandbox_hash,
+     ],
+ )
++
++# netsocket.cpp uses Winsock. MSVC-style linkers pick it up from #pragma comment(lib),
++# but MinGW's linker ignores that pragma, so link it explicitly.
++if host_system in ['windows', 'cygwin']
++    global_link_args += '-lws2_32'
++endif
 --- /dev/null
 +++ b/binding-sandbox/netsocket.h
 @@ -0,0 +1,58 @@

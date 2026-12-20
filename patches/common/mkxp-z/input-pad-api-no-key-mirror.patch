@@ -1,0 +1,169 @@
+Stop mirroring the controller onto keyboard keys once the game reads the controller
+itself. By default every key bound in the scancode table also reports its RetroPad
+button (so keyboard-only scripts work on a pad), and VK Shift/Ctrl/Alt report the game
+buttons. Games that read Input::Controller as well (Essentials ports such as Pokemon
+Insurgence) then saw one press twice, out of step by a frame: a tap on the D-pad moved
+the cursor two entries and holding it scrolled at double speed. The first call to an
+Input::Controller state function (raw_button_states, raw_axes, axes_*, pressex? and
+friends) sets a flag; from then on key states come from the keyboard only. The flag
+resets with the Input object on every game load.
+
+--- a/binding-sandbox/input-binding.cpp
++++ b/binding-sandbox/input-binding.cpp
+@@ -490,6 +490,7 @@
+             typedef decl_slots<VALUE, VALUE> slots; \
+             VALUE operator()(VALUE self) { \
+                 BOOST_ASIO_CORO_REENTER (this) { \
++                    mkxp_retro::input->setGameReadsController(); \
+                     SANDBOX_AWAIT_S(0, rb_ary_new_capa, 2); \
+                     SANDBOX_AWAIT_S(1, rb_float_new, mkxp_retro::input->getControllerAxisValue(SDL_CONTROLLER_AXIS_##enum1) / 32767.0); \
+                     SANDBOX_AWAIT(rb_ary_push, SANDBOX_SLOT(0), SANDBOX_SLOT(1)); \
+@@ -512,6 +513,7 @@
+ 
+         VALUE operator()(VALUE self) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_SLOT(2) = mkxp_retro::input->rawButtonStatesLength();
+                 SANDBOX_AWAIT_S(0, rb_ary_new_capa, SANDBOX_SLOT(2));
+                 for (SANDBOX_SLOT(1) = 0; SANDBOX_SLOT(1) < SANDBOX_SLOT(2); ++SANDBOX_SLOT(1)) {
+@@ -532,6 +534,7 @@
+ 
+         VALUE operator()(VALUE self) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_SLOT(3) = mkxp_retro::input->rawAxesLength();
+                 SANDBOX_AWAIT_S(0, rb_ary_new_capa, SANDBOX_SLOT(3));
+                 for (SANDBOX_SLOT(2) = 0; SANDBOX_SLOT(2) < SANDBOX_SLOT(3); ++SANDBOX_SLOT(2)) {
+@@ -553,6 +556,7 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_AWAIT_S(0, get_button_arg, code);
+                 return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->controllerIsPressedEx(SANDBOX_SLOT(0)));
+             }
+@@ -570,6 +574,7 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_AWAIT_S(0, get_button_arg, code);
+                 return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->controllerIsTriggeredEx(SANDBOX_SLOT(0)));
+             }
+@@ -587,6 +592,7 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_AWAIT_S(0, get_button_arg, code);
+                 return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->controllerIsRepeatedEx(SANDBOX_SLOT(0)));
+             }
+@@ -604,6 +610,7 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_AWAIT_S(0, get_button_arg, code);
+                 return SANDBOX_BOOL_TO_VALUE(mkxp_retro::input->controllerIsReleasedEx(SANDBOX_SLOT(0)));
+             }
+@@ -621,6 +628,7 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_AWAIT_S(1, get_button_arg, code);
+                 SANDBOX_SLOT(2) = mkxp_retro::input->controllerRepeatcount(SANDBOX_SLOT(1));
+                 SANDBOX_AWAIT_S(0, rb_ll2inum, SANDBOX_SLOT(2));
+@@ -639,6 +647,7 @@
+ 
+         VALUE operator()(VALUE self, VALUE code) {
+             BOOST_ASIO_CORO_REENTER (this) {
++                mkxp_retro::input->setGameReadsController();
+                 SANDBOX_AWAIT_S(2, get_button_arg, code);
+                 SANDBOX_SLOT(0) = mkxp_retro::input->controllerRepeatTimeEx(SANDBOX_SLOT(2));
+                 SANDBOX_AWAIT_S(1, rb_float_new, SANDBOX_SLOT(0));
+--- a/src/input/input-retro.cpp
++++ b/src/input/input-retro.cpp
+@@ -1064,6 +1064,10 @@
+     uint8_t rawKeyStatesOld[NUM_SCANCODES];
+     uint8_t rawButtonStates[NUM_CONTROLLER_BUTTONS];
+     uint8_t rawButtonStatesOld[NUM_CONTROLLER_BUTTONS];
++    // Set once the game uses Input::Controller. From then on keyboard key states come only
++    // from the keyboard: the controller is no longer mirrored onto keys, because a game that
++    // reads both would see one press twice (Pokemon Insurgence: double cursor moves).
++    bool gameReadsController;
+ 
+     uint8_t repeating;
+     uint32_t repeatCount;
+@@ -1099,6 +1103,7 @@
+         rawKeyStatesOld {},
+         rawButtonStates {},
+         rawButtonStatesOld {},
++        gameReadsController(false),
+         repeating(Input::None),
+         repeatCount(0),
+         repeatTime(0),
+@@ -1324,7 +1329,7 @@
+     {
+         std::memcpy(rawKeyStatesOld, rawKeyStates, sizeof rawKeyStates);
+         for (uint16_t i = 0; i < NUM_SCANCODES; ++i)
+-            rawKeyStates[i] = keyboardStates[scancodeToRetrok[i]] || getMappedState<true, false>(i);
++            rawKeyStates[i] = keyboardStates[scancodeToRetrok[i]] || (!gameReadsController && getMappedState<true, false>(i));
+     }
+ 
+     void updateRawButtonStates()
+@@ -1434,11 +1439,11 @@
+         switch (button)
+         {
+             case 0x10:
+-                return getState(Input::Shift);
++                return gameReadsController ? (rawKeyStates[225] || rawKeyStates[229]) : getState(Input::Shift);
+             case 0x11:
+-                return getState(Input::Ctrl);
++                return gameReadsController ? (rawKeyStates[224] || rawKeyStates[228]) : getState(Input::Ctrl);
+             case 0x12:
+-                return getState(Input::Alt);
++                return gameReadsController ? (rawKeyStates[226] || rawKeyStates[230]) : getState(Input::Alt);
+             case 0x1:
+                 return getState(Input::MouseLeft);
+             case 0x2:
+@@ -1459,11 +1464,11 @@
+         switch (button)
+         {
+             case 0x10:
+-                return getStateOld(Input::Shift);
++                return gameReadsController ? (rawKeyStatesOld[225] || rawKeyStatesOld[229]) : getStateOld(Input::Shift);
+             case 0x11:
+-                return getStateOld(Input::Ctrl);
++                return gameReadsController ? (rawKeyStatesOld[224] || rawKeyStatesOld[228]) : getStateOld(Input::Ctrl);
+             case 0x12:
+-                return getStateOld(Input::Alt);
++                return gameReadsController ? (rawKeyStatesOld[226] || rawKeyStatesOld[230]) : getStateOld(Input::Alt);
+             case 0x1:
+                 return getStateOld(Input::MouseLeft);
+             case 0x2:
+@@ -1625,6 +1630,11 @@
+     return p->isRawRepeat(button, isVKey) ? shState->runTime() - p->rawRepeatTime : 0;
+ }
+ 
++void Input::setGameReadsController()
++{
++    p->gameReadsController = true;
++}
++
+ bool Input::controllerIsPressedEx(int button)
+ {
+     return p->getControllerState(button);
+--- a/src/input/input.h
++++ b/src/input/input.h
+@@ -177,6 +177,10 @@
+     unsigned int rawAxesLength();
+     
+     short getControllerAxisValue(SDL_GameControllerAxis axis);
++#ifdef MKXPZ_RETRO
++    // Called by the Input::Controller bindings: the game reads the controller itself.
++    void setGameReadsController();
++#endif
+ 
+ 	int dir4Value();
+ 	int dir8Value();

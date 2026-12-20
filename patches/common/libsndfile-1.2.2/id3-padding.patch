@@ -1,0 +1,78 @@
+Skip zero padding between an ID3v2 tag and the first MPEG frame.
+Some MP3 encoders write padding after the tag that the tag's size field does not cover
+(The Witch's House's title BGM Lost_Chair.mp3 has 417 bytes), so guess_file_type found
+no frame sync and the file failed with "Format not recognised", while RPG Maker's own
+player (DirectShow) and mpg123 play it. Scan up to 64 KiB of zero bytes after the tag.
+Also seek the file explicitly past the tag: the old psf_binheader_readf("p!") left the
+file position wherever the header cache had read up to, so through virtual I/O (how
+mkxp-z opens audio) every MP3 with an ID3v2 tag failed with "Format not recognised".
+
+--- a/src/id3.c
++++ b/src/id3.c
+@@ -65,8 +65,8 @@
+ 
+ int
+ id3_skip (SF_PRIVATE * psf)
+-{	unsigned char	buf [10] ;
+-	int	offset ;
++{	unsigned char	buf [10], byte ;
++	int	offset, pad = 0 ;
+ 
+ 	memset (buf, 0, sizeof (buf)) ;
+ 	psf_binheader_readf (psf, "pb", 0, buf, 10) ;
+@@ -92,9 +92,53 @@
+ 		if (offset < 0)
+ 			return 0 ;
+ 
++		/*
++		** Some encoders pad with zero bytes after the tag without counting
++		** them in its size, so the first MPEG frame sync comes later. Other
++		** decoders (Windows Media, mpg123) skip that padding; do the same,
++		** or such files fail with "Format not recognised".
++		*/
++		while (pad < 65536 && psf->id3_header.len + pad < 90000
++				&& psf->fileoffset + psf->id3_header.len + pad + 4 < psf->filelength)
++		{	byte = 0xFF ;
++			psf_binheader_readf (psf, "pb", psf->id3_header.len + pad, &byte, 1) ;
++			if (byte != 0)
++				break ;
++			pad ++ ;
++			} ;
++
++		/*
++		** Some encoders pad with zero bytes after the tag without counting
++		** them in its size, so the first MPEG frame sync comes later. Other
++		** decoders (Windows Media, mpg123) skip that padding; do the same,
++		** or such files fail with "Format not recognised".
++		*/
++		{	unsigned char byte ;
++			int pad = 0 ;
++
++			while (pad < 65536 && psf->id3_header.len + pad < 90000
++					&& psf->fileoffset + psf->id3_header.len + pad + 4 < psf->filelength)
++			{	byte = 0xFF ;
++				psf_binheader_readf (psf, "pb", psf->id3_header.len + pad, &byte, 1) ;
++				if (byte != 0)
++					break ;
++				pad ++ ;
++				} ;
++			if (pad > 0)
++				psf_log_printf (psf, "  Skipping %d bytes of padding after ID3v2 header\n", pad) ;
++			psf->id3_header.len += pad ;
++			} ;
++
+ 		/* Position ourselves at the new file offset. */
+-		if (psf->fileoffset + psf->id3_header.len < psf->filelength)
+-		{	psf_binheader_readf (psf, "p!", psf->id3_header.len) ;
++		if (psf->fileoffset + psf->id3_header.len + pad < psf->filelength)
++		{	if (pad > 0)
++				psf_log_printf (psf, "  Skipping %d bytes of padding after ID3v2 header\n", pad) ;
++			psf->id3_header.len += pad ;
++			/* Drop the header cache and seek the file itself. ("p!" left the file
++			** position wherever the cache had read up to, which broke every tagged
++			** MP3 opened through virtual I/O. Virtual I/O seeks are absolute.) */
++			psf->header.indx = psf->header.end = 0 ;
++			psf_fseek (psf, (psf->virtual_io ? psf->fileoffset : 0) + psf->id3_header.len, SEEK_SET) ;
+ 			psf->fileoffset += psf->id3_header.len ;
+ 			return 1 ;
+ 			} ;

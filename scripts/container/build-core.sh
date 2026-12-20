@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs inside the rmxp-xbox-core container (see scripts/build-core.sh). Argument: uwp or win64.
+# Runs inside the rmxp-xbox-core container (see scripts/build-core.sh). Argument: uwp, win64 or linux
+# (linux = native build used only by the headless test runner, scripts/test-game.sh).
 set -euo pipefail
 target="$1"
 # uwp: the wrapper adds -lwindowsapp only after every user -l option, so meson's default desktop libraries
@@ -11,6 +12,7 @@ case "$target" in
 c_winlibs = []
 cpp_winlibs = []" ;;
     win64) triple=x86_64-w64-mingw32; link_first=""; winlibs="" ;;
+    linux) triple=""; lto=false ;;
 esac
 bdir=/work/build/core-$target
 mkdir -p "$bdir"
@@ -25,6 +27,7 @@ fi
 # DLLs it ships, so the core must not depend on llvm-mingw's runtime DLLs. (-static alone isn't enough:
 # meson's -Wl,-Bdynamic after a static library flips the linker back, so the image also deletes the
 # runtime import libraries, see docker/core.Containerfile.)
+if [ "$target" != linux ]; then
 cat > "$bdir/cross.toml" << EOF
 [binaries]
 c = ['ccache', '$triple-clang']
@@ -42,11 +45,15 @@ endian = 'little'
 c_link_args = ['-static'$link_first]
 cpp_link_args = ['-static'$link_first]$winlibs
 EOF
+cross=(--cross-file "$bdir/cross.toml")
+else
+cross=()
+fi
 
 cd /work/upstream/mkxp-z
 git config --global --add safe.directory "$(pwd)"
-[ -f "$bdir/build.ninja" ] || meson setup --prefix "/work/out/core-$target" --cross-file "$bdir/cross.toml" \
-    --buildtype release -Dstrip=true -Db_lto=true -Dlibretro=true -Dlibretro_save_states=true \
+[ -f "$bdir/build.ninja" ] || meson setup --prefix "/work/out/core-$target" "${cross[@]}" \
+    --buildtype release -Dstrip=true -Db_lto=${lto:-true} -Dlibretro=true -Dlibretro_save_states=true \
     -Dsandbox_path=/work/build/sandbox-out "$bdir"
 
 # Our fixes to mkxp-z's subprojects, from patches/common/ (every target) and patches/<target>/, each laid out
@@ -66,9 +73,12 @@ for p in /work/patches/common/*/*.patch /work/patches/"$target"/*/*.patch; do
     fi
 done
 
+# Test builds skip LTO: linking the sandbox with LTO takes many minutes on every rebuild.
+[ "$target" = linux ] && meson configure "$bdir" -Db_lto=false > /dev/null
 ninja -C "$bdir"
 meson install -C "$bdir" --no-rebuild --tags mkxp-z
 
+[ "$target" = linux ] && exit 0
 dll=$(ls /work/out/core-"$target"/*.dll)
 echo "== Imported DLLs of $dll"
 /work/scripts/container/check-imports.sh "$target" "$dll"
