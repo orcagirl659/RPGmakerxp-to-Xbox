@@ -41,5 +41,6 @@ I also have changes that are features rather than bug fixes. I'd only send those
 - running several game frames per `retro_run` when a game sets a frame rate above 60;
 - patches that let the third-party libraries build for UWP with llvm-mingw.
 
-Everything is GPL, and my patches are public at <link to your repository>. Happy to change the approach
+Everything is GPL, and my patches are public at https://github.com/orcagirl659/RPGmakerxp-to-Xbox. 
+My dicord username is also Orcaboi659 if you want to get in contact! Happy to change the approach
 on any of these, or to just file them as issues if you'd rather fix them your own way.
