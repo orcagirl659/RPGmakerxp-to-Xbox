@@ -13,6 +13,7 @@ RUN curl --retry 5 -L https://github.com/WebAssembly/binaryen/releases/download/
         | tar -xz -C /opt && mv /opt/binaryen-${BINARYEN} /opt/binaryen \
     && ln -s /opt/binaryen/bin/* /usr/bin/ && wasm-opt --version
 RUN pip3 install --break-system-packages "meson>=1.4,<2"
-RUN curl --retry 5 -L https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz \
-        | tar -xz -C /opt && mv /opt/wasi-sdk-30.0-x86_64-linux /opt/wasi-sdk
+# Must match expected_wasi_sdk_version in upstream's libretro/meson.build.
+RUN curl --retry 5 -L https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz \
+        | tar -xz -C /opt && mv /opt/wasi-sdk-35.0-x86_64-linux /opt/wasi-sdk
 WORKDIR /work

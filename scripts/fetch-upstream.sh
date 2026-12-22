@@ -3,7 +3,7 @@
 set -euo pipefail
 MKXPZ_REPO="https://github.com/mkxp-z/mkxp-z.git"
 MKXPZ_REF="refs/pull/255/head"
-MKXPZ_COMMIT="720334e9a44bfc3da309f39ef8a07f97b2de7217"   # 2026-12-18
+MKXPZ_COMMIT="f68346c855b08b10cd78c9dd4c1e369645821be7"   # 2026-12-21
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="$root/upstream/mkxp-z"
